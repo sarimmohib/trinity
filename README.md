@@ -2,13 +2,9 @@
 
 **Calls, messages and contacts in one app.**
 
-Trinity replaces three of the stock apps on your phone — Phone, Messages and Contacts
-— with a single app that does all three, in one look. It is open source, has no ads,
-no trackers and no telemetry, and it does not need an account. Everything it shows
-comes from your own phone: the call log, your SMS, your contacts.
+Trinity takes the place of three stock apps on your phone — Phone, Messages and Contacts — and folds all three into a single app with a single look. It's open source, has no ads, no trackers and no telemetry, and you don't need an account. Everything it shows comes from your own phone: the call log, your SMS, your contacts.
 
-Glass surfaces, rounded shapes and a calm green/blue/teal palette. One look, light
-and dark, the same on every screen.
+Glass surfaces, rounded shapes and a calm green/blue/teal palette. One look, light and dark, the same on every screen.
 
 ## What it does
 
@@ -144,3 +140,4 @@ wallpaper-derived colours.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
