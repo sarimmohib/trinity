@@ -258,7 +258,7 @@ object MessageNotifier {
                 ),
             )
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setStyle(style)
             .setContentTitle(name ?: address)
             .setContentText(if (preview) body else "New message")
@@ -282,7 +282,7 @@ object MessageNotifier {
     fun showHeld(context: Context, count: Int) {
         ensureChannels(context)
         val builder = NotificationCompat.Builder(context, CHANNEL_HELD)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("$count text${if (count == 1) "" else "s"} held")
             .setContentText("Matched your rules. Tap to review.")
             .setCategory(NotificationCompat.CATEGORY_STATUS)

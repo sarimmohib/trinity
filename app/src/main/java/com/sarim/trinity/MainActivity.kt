@@ -219,6 +219,9 @@ private fun TrinityApp(
     LaunchedEffect(Unit) {
         dialRequests.collect { number ->
             if (!number.isNullOrBlank()) {
+                // Clear before acting: a StateFlow drops an equal value, so handing
+                // over the same tel: link twice would otherwise never re-emit.
+                dialRequests.value = null
                 state.typeDigits(number)
                 go(Route.Dialpad)
             }
@@ -241,6 +244,9 @@ private fun TrinityApp(
     LaunchedEffect(Unit) {
         threadRequests.collect { request ->
             if (request != null) {
+                // Same reason as dialRequests: clear first so tapping the same
+                // conversation's notification twice still re-opens it.
+                threadRequests.value = null
                 state.refresh()
                 go(Route.Thread(state.conversationFor(request.first, request.second)))
             }

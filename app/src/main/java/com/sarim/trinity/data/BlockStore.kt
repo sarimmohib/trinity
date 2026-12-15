@@ -255,9 +255,9 @@ class BlockStore private constructor(context: Context) {
             val wholeWords = mutableListOf<String>()
             (0 until array.length()).forEach { i ->
                 when (val entry = array.get(i)) {
-                    is String -> values += entry
+                    is String -> entry.trim().takeIf { it.isNotEmpty() }?.let { values += it }
                     is JSONObject -> {
-                        val value = entry.optString("v")
+                        val value = entry.optString("v").trim()
                         if (value.isNotBlank()) {
                             values += value
                             if (entry.optBoolean("ww")) wholeWords += value
@@ -468,8 +468,16 @@ object BlockMatcher {
         if (!body.isNullOrBlank()) {
             val haystack = body.lowercase()
             val hit = rules.lowerKeywords.indexOfFirst { keyword ->
-                if (keyword in rules.lowerWholeWords) containsWholeWord(haystack, keyword)
-                else haystack.contains(keyword)
+                // A blank keyword is not a harmless no-op: `contains("")` is true for
+                // every message, so one would hold the entire inbox. The parsers
+                // reject these, and this keeps a hand-built rule set from doing it.
+                if (keyword.isBlank()) {
+                    false
+                } else if (keyword in rules.lowerWholeWords) {
+                    containsWholeWord(haystack, keyword)
+                } else {
+                    haystack.contains(keyword)
+                }
             }
             if (hit >= 0) return RuleHit(RuleHit.Kind.KEYWORD, rules.keywords[hit])
         }

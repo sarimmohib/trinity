@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -72,8 +73,7 @@ fun HeldScreen(state: TrinityState, onBack: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize()) {
             if (state.held.isNotEmpty()) {
                 item { SectionLabel("STOPPED BEFORE DELIVERY · ${state.held.size}") }
-                items(state.held.size) { index ->
-                    val entry = state.held[index]
+                items(state.held, key = { it.id }) { entry ->
                     HeldCard(
                         title = entry.address,
                         // A held picture has no text to preview; say what it is instead.
@@ -89,8 +89,7 @@ fun HeldScreen(state: TrinityState, onBack: () -> Unit) {
             }
             if (state.blockedMessages.isNotEmpty()) {
                 item { SectionLabel("IN THE INBOX BUT MATCHED · ${state.blockedMessages.size}") }
-                items(state.blockedMessages.size) { index ->
-                    val message = state.blockedMessages[index]
+                items(state.blockedMessages, key = { it.id }) { message ->
                     HeldCard(
                         title = message.address,
                         body = message.body,

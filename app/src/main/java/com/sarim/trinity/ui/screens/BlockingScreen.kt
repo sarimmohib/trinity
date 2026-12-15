@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -372,26 +373,19 @@ fun BlockingScreen(
             if (rules.keywords.isEmpty()) {
                 EmptyRules("No keywords yet.")
             } else {
+                // One scrolling row rather than two fixed ones: a fixed Row measures
+                // every chip at the width left over, so past a handful of keywords the
+                // trailing chips collapsed to nothing and could not be tapped — and a
+                // chip is the only way to delete a keyword anywhere in the app.
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    rules.keywords.take(3).forEach { word ->
+                    rules.keywords.forEach { word ->
                         KeywordChip(word, word in rules.wholeWordKeywords) { state.removeKeyword(word) }
-                    }
-                }
-                if (rules.keywords.size > 3) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        rules.keywords.drop(3).forEach { word ->
-                            KeywordChip(word, word in rules.wholeWordKeywords) { state.removeKeyword(word) }
-                        }
                     }
                 }
             }

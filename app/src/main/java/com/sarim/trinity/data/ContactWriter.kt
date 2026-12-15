@@ -38,6 +38,12 @@ object ContactWriter {
     /**
      * Rewrites one contact's name, numbers and email. The provider models these as
      * separate data rows, so they are replaced wholesale rather than diffed.
+     *
+     * [person] is the contact as it was read, and it is the only place the rows the
+     * form does not show still exist: the editor holds a single email and no per-number
+     * label. Everything the caller does not carry over is put back from [person], so
+     * editing a name never silently drops a second email address or turns a HOME/FAX
+     * number into a MOBILE one.
      */
     fun update(
         context: Context,
@@ -50,6 +56,9 @@ object ContactWriter {
         if (name.isBlank() && clean.isEmpty()) return false
         val rawId = rawContactId(context, person)
         if (rawId <= 0L) return false
+
+        // Labels the form never showed, keyed by the number they belong to.
+        val labelFor = person.numbers.associate { it.number.filter(Char::isDigit) to it.label }
 
         val ops = ArrayList<ContentProviderOperation>()
         ops.add(
@@ -91,12 +100,23 @@ object ContactWriter {
                     .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, number)
                     .withValue(
                         ContactsContract.CommonDataKinds.Phone.TYPE,
-                        ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                        phoneTypeFor(labelFor[number.filter(Char::isDigit)]),
                     )
                     .build(),
             )
         }
-        if (email.isNotBlank()) {
+        // The editor shows one email — the contact's first — so the form owns that
+        // one: typing replaces it, clearing removes it. Any further addresses the
+        // contact had were never on screen and are carried over untouched.
+        val typedEmail = email.trim()
+        val emails = buildList {
+            if (typedEmail.isNotEmpty()) add(typedEmail)
+            person.emails.drop(1).forEach { existing ->
+                val address = existing.trim()
+                if (address.isNotEmpty() && address !in this) add(address)
+            }
+        }
+        emails.forEach { address ->
             ops.add(
                 ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
                     .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
@@ -106,7 +126,7 @@ object ContactWriter {
                     )
                     .withValue(
                         ContactsContract.CommonDataKinds.Email.ADDRESS,
-                        email.trim(),
+                        address,
                     )
                     .withValue(
                         ContactsContract.CommonDataKinds.Email.TYPE,
@@ -119,6 +139,18 @@ object ContactWriter {
             context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * The provider's own type constant for a stored label, so a number keeps the kind
+     * it was saved with. An unknown or custom label falls back to MOBILE.
+     */
+    private fun phoneTypeFor(label: String?): Int = when (label?.uppercase()) {
+        "HOME" -> ContactsContract.CommonDataKinds.Phone.TYPE_HOME
+        "WORK" -> ContactsContract.CommonDataKinds.Phone.TYPE_WORK
+        "FAX" -> ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK
+        "OTHER" -> ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+        else -> ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
     }
 
     /** Removes a contact and everything hanging off it. */

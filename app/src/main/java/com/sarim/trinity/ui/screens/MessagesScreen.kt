@@ -91,7 +91,6 @@ fun MessagesScreen(
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
     var confirmDelete by remember { mutableStateOf<Conversation?>(null) }
     val clipboard = LocalClipboardManager.current
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     // Long press picks rows; tapping then adds or drops them instead of opening.
     val selection = remember { Selection<Conversation> { it.threadId } }
@@ -254,7 +253,7 @@ fun MessagesScreen(
     menuFor?.let { conversation ->
         InkSheet(
             title = if (conversation.name != null) {
-                conversation.name!!.uppercase()
+                conversation.name.uppercase()
             } else {
                 conversation.shownNumber.uppercase()
             },

@@ -129,6 +129,12 @@ fun ThreadScreen(
     var confirmBulkDelete by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
+    // The route holds the Conversation it was opened with, and `refresh()` never
+    // rewrites it — so muting from the menu below would flip the stored value while
+    // the sheet and the header kept saying "Mute". Read the live row instead, the
+    // same way PersonScreen re-looks-up its contact by id.
+    val live = state.conversations.firstOrNull { it.threadId == conversation.threadId } ?: conversation
+
     // Long press a bubble to start picking texts; a tap then adds or drops.
     val selection = remember(conversation.threadId) { Selection<Message> { it.id } }
 
@@ -195,23 +201,31 @@ fun ThreadScreen(
             listState.scrollToItem(rows.lastIndex)
         }
     }
-    // A search result opens its thread with the matching message flashed once.
+    // A search result opens its thread with the matching message flashed once. Keyed
+    // on the id alone: `rows` is rebuilt on every keystroke in the in-thread search box
+    // and on every arriving message, which used to re-run this and yank a reader back
+    // to the highlighted message — and, when the effect was cancelled mid-flash, left
+    // the highlight border stuck on it.
     var flashedId by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(highlightId, rows) {
-        if (highlightId == null) return@LaunchedEffect
+    var alreadyFlashed by remember(highlightId) { mutableStateOf(false) }
+    LaunchedEffect(highlightId, rows.size) {
+        if (highlightId == null || alreadyFlashed) return@LaunchedEffect
         val index = rows.indexOfFirst { it is ThreadRow.Msg && it.message.id == highlightId }
-        if (index >= 0) {
-            listState.animateScrollToItem(index)
-            flashedId = highlightId
+        if (index < 0) return@LaunchedEffect
+        alreadyFlashed = true
+        listState.animateScrollToItem(index)
+        flashedId = highlightId
+        try {
             delay(1200)
+        } finally {
             flashedId = null
         }
     }
 
     Column(Modifier.fillMaxSize()) {
         ThreadHeader(
-            conversation = conversation,
-            muted = conversation.muted,
+            conversation = live,
+            muted = live.muted,
             searching = searching,
             onBack = {
                 state.setDraft(conversation.threadId, draft)
@@ -472,7 +486,7 @@ fun ThreadScreen(
         InkSheet(
             title = (conversation.name ?: conversation.shownNumber).uppercase(),
             actions = listOfNotNull(
-                SheetAction(if (conversation.muted) "Unmute" else "Mute") {
+                SheetAction(if (live.muted) "Unmute" else "Mute") {
                     state.toggleMute(conversation.threadId)
                 },
                 SheetAction("Mark unread") { state.markUnread(conversation.threadId) },

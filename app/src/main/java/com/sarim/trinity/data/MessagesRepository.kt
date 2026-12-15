@@ -469,27 +469,62 @@ class MessagesRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    /** Marking unread again flags the newest message only, as stock apps do. */
+    /**
+     * Marking unread again flags the newest message only, as stock apps do. Both
+     * providers are consulted: a thread whose latest item is a picture message has no
+     * SMS row to flag, so the SMS-only version could not mark it unread at all.
+     */
     suspend fun markThreadUnread(threadId: Long): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            val newest = context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                arrayOf(Telephony.Sms._ID),
-                "${Telephony.Sms.THREAD_ID} = ?",
-                arrayOf(threadId.toString()),
-                "${Telephony.Sms.DATE} DESC LIMIT 1",
-            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-            if (newest == null) {
-                false
-            } else {
-                val values = ContentValues().apply { put(Telephony.Sms.READ, 0) }
-                context.contentResolver.update(
-                    ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, newest),
-                    values,
-                    null,
-                    null,
-                ) > 0
-            }
+            val sms = runCatching {
+                val newest = context.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    arrayOf(Telephony.Sms._ID, Telephony.Sms.DATE),
+                    "${Telephony.Sms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString()),
+                    "${Telephony.Sms.DATE} DESC LIMIT 1",
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getLong(1) else null
+                }
+                newest?.let { (id, date) ->
+                    val values = ContentValues().apply { put(Telephony.Sms.READ, 0) }
+                    val ok = context.contentResolver.update(
+                        ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id),
+                        values,
+                        null,
+                        null,
+                    ) > 0
+                    ok to date
+                }
+            }.getOrNull()
+
+            val mms = runCatching {
+                val newest = context.contentResolver.query(
+                    Telephony.Mms.CONTENT_URI,
+                    arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE),
+                    "${Telephony.Mms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString()),
+                    "${Telephony.Mms.DATE} DESC LIMIT 1",
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getLong(1) else null
+                }
+                newest?.let { (id, date) ->
+                    val values = ContentValues().apply { put(Telephony.Mms.READ, 0) }
+                    val ok = context.contentResolver.update(
+                        ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id),
+                        values,
+                        null,
+                        null,
+                    ) > 0
+                    // MMS dates are seconds on most devices; normalise for comparison.
+                    ok to (if (date < 100_000_000_000L) date * 1000 else date)
+                }
+            }.getOrNull()
+
+            // Flag only whichever provider actually holds the newest message, so the
+            // badge comes back on the last thing said rather than on both at once.
+            val newer = listOfNotNull(sms, mms).maxByOrNull { it.second }
+            newer?.first ?: false
         }.getOrDefault(false)
     }
 
@@ -513,13 +548,28 @@ class MessagesRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    /**
+     * Deletes a whole conversation. A thread spans two providers — SMS rows live in
+     * `content://sms`, picture messages in `content://mms` under the same thread id —
+     * so both have to go. Deleting only the SMS side left an all-MMS thread untouched
+     * (it reappeared on the next refresh) and a mixed thread that still had a picture
+     * message.
+     */
     suspend fun deleteThread(threadId: Long): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            context.contentResolver.delete(
+            val sms = context.contentResolver.delete(
                 Telephony.Sms.CONTENT_URI,
                 "${Telephony.Sms.THREAD_ID} = ?",
                 arrayOf(threadId.toString()),
             ) > 0
+            val mms = runCatching {
+                context.contentResolver.delete(
+                    Telephony.Mms.CONTENT_URI,
+                    "${Telephony.Mms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString()),
+                ) > 0
+            }.getOrDefault(false)
+            sms || mms
         }.getOrDefault(false)
     }
 

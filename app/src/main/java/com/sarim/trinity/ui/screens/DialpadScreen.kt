@@ -93,14 +93,28 @@ fun DialpadScreen(
     val known = if (digits.length >= 5) {
         state.contacts.firstOrNull { BlockMatcher.sameNumber(it.number, digits) }
     } else null
-    val recentMatches = if (digits.isEmpty()) emptyList() else state.calls
-        .filter { it.number.filter { c -> c.isDigit() }.contains(digits) }
-        .take(4)
-    val contactMatches = if (digits.isEmpty()) emptyList() else state.contacts
-        .filter { person ->
-            person.number.filter { it.isDigit() }.contains(digits) && person.name != known?.name
+    // Both suggestion lists scan the whole call log and address book, so they are
+    // computed once per change of input rather than on every recomposition.
+    val recentMatches = remember(digits, state.calls) {
+        if (digits.isEmpty()) {
+            emptyList()
+        } else {
+            state.calls
+                .filter { it.number.filter { c -> c.isDigit() }.contains(digits) }
+                .take(4)
         }
-        .take(3)
+    }
+    val contactMatches = remember(digits, state.contacts, known) {
+        if (digits.isEmpty()) {
+            emptyList()
+        } else {
+            state.contacts
+                .filter { person ->
+                    person.number.filter { it.isDigit() }.contains(digits) && person.name != known?.name
+                }
+                .take(3)
+        }
+    }
 
     fun append(text: String) {
         state.typeDigits(number + text)
@@ -177,7 +191,7 @@ fun DialpadScreen(
                         title = entry.name ?: formatNumber(entry.number),
                         detail = if (entry.missed) "MISSED · ${relativeStamp(entry.date)}"
                         else "${entry.kind} · ${relativeStamp(entry.date)}",
-                    ) { state.typeDigits(number + entry.number) }
+                    ) { state.typeDigits(entry.number) }
                 }
             }
             if (contactMatches.isNotEmpty()) {
@@ -186,7 +200,7 @@ fun DialpadScreen(
                     SuggestionRow(
                         title = person.name,
                         detail = formatNumber(person.number),
-                    ) { state.typeDigits(number + person.number) }
+                    ) { state.typeDigits(person.number) }
                 }
             }
             if (lastPasted != null) {

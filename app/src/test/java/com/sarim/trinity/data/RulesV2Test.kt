@@ -176,6 +176,33 @@ class RulesV2Test {
         assertNotNull(RulePack.parse("""{"schema":1}"""))
     }
 
+    /**
+     * A blank keyword is not a harmless no-op: `haystack.contains("")` is true for
+     * every message with a body, so importing one would hold the entire inbox. The
+     * legacy bare-string form used to skip the trim/blank check the object form keeps.
+     */
+    @Test
+    fun rulePack_rejectsBlankKeyword() {
+        assertNull(RulePack.parse("""{"schema":1,"keywords":[""]}"""))
+        assertNull(RulePack.parse("""{"schema":1,"keywords":["   "]}"""))
+        assertNull(RulePack.parse("""{"schema":1,"keywords":[{"v":"  "}]}"""))
+        // A real keyword is still accepted, and its surrounding space is trimmed.
+        val pack = RulePack.parse("""{"schema":1,"keywords":["  otp  "]}""")
+        assertEquals(listOf("otp"), pack?.keywords)
+    }
+
+    /**
+     * The matcher itself must never treat an empty needle as a hit, whatever got
+     * past the parser — this is the second half of the same guarantee.
+     */
+    @Test
+    fun emptyKeywordNeverMatches() {
+        val rules = BlockStore.Rules(keywords = listOf(""), hideMatchedCalls = true)
+        assertNull(BlockMatcher.match(null, "03007712008", "anything at all", rules))
+        val blankWholeWord = BlockStore.Rules(wholeWordKeywords = listOf(""), keywords = listOf(""))
+        assertNull(BlockMatcher.match(null, "03007712008", "anything at all", blankWholeWord))
+    }
+
     @Test
     fun rulePack_mergeDoesNotDuplicate() {
         val current = BlockStore.Rules(

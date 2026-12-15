@@ -636,7 +636,14 @@ class TrinityState(private val context: Context, private val scope: CoroutineSco
 
     fun markRead(threadId: Long) {
         scope.launch {
-            messages.maxOfOrNull { it.date }?.let { threadPrefs.markSeen(threadId, it) }
+            // The seen stamp has to be this thread's own newest message. `messages`
+            // holds whichever thread is open — or nothing at all, since "Mark read"
+            // is offered from the conversation list — so reading it here would
+            // stamp the wrong date and leave the badge up. Fall back to now, the
+            // same way the bulk path does.
+            val newest = conversations.firstOrNull { it.threadId == threadId }?.date
+                ?: System.currentTimeMillis()
+            threadPrefs.markSeen(threadId, newest)
             messagesRepo.markThreadRead(threadId)
             MessageNotifier.cancel(context, threadId)
             refresh()

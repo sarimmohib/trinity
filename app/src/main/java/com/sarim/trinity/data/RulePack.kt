@@ -201,9 +201,17 @@ object RulePack {
         return CompoundRule(match, conditions, scope, window)
     }
 
-    /** Returns the keyword text and whether it is whole-word. Accepts the legacy bare string. */
+    /**
+     * Returns the keyword text and whether it is whole-word. Accepts the legacy bare
+     * string, but a blank one is rejected: the matcher treats an empty needle as a
+     * match for every message, so letting one in would quarantine the whole inbox.
+     */
     private fun parseKeyword(value: Any?): Pair<String, Boolean> {
-        if (value is String) return value to false
+        if (value is String) {
+            val text = value.trim()
+            if (text.isEmpty()) throw IllegalArgumentException("keyword needs a value")
+            return text to false
+        }
         val obj = value.asObj() ?: throw IllegalArgumentException("bad keyword")
         val text = obj["v"]?.asString()?.trim()?.takeIf { it.isNotEmpty() }
             ?: throw IllegalArgumentException("keyword needs a value")
