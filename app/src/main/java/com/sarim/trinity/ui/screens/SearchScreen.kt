@@ -172,8 +172,7 @@ fun SearchScreen(
 
         val hasResults = results.calls.isNotEmpty() ||
             results.messages.isNotEmpty() ||
-            results.contacts.isNotEmpty() ||
-            results.related.isNotEmpty()
+            results.contacts.isNotEmpty()
 
         when {
             query.isBlank() -> {
@@ -230,20 +229,6 @@ fun SearchScreen(
                                 SectionLabel("MESSAGES", results.messages.size)
                             }
                             items(results.messages, key = { "msg-${it.message.id}" }) { hit ->
-                                MessageHitRow(hit, query) {
-                                    onOpenThread(hit.threadId, hit.message.address, hit.message.id)
-                                }
-                            }
-                        }
-                        if (results.related.isNotEmpty()) {
-                            item(key = "section-related") {
-                                SectionLabel(
-                                    "RELATED",
-                                    results.related.size,
-                                    "ON THIS DEVICE · SIMILAR WORDS",
-                                )
-                            }
-                            items(results.related, key = { "rel-${it.message.id}" }) { hit ->
                                 MessageHitRow(hit, query) {
                                     onOpenThread(hit.threadId, hit.message.address, hit.message.id)
                                 }
