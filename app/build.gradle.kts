@@ -13,8 +13,8 @@ android {
         applicationId = "com.sarim.trinity"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.2.1"
+        versionCode = 17
+        versionName = "3.0.0-experimental"
     }
 
     testOptions {

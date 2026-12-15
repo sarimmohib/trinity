@@ -75,22 +75,27 @@ import com.sarim.trinity.ui.components.MonoLabel
 import com.sarim.trinity.ui.components.glassBlock
 import com.sarim.trinity.ui.screens.BlockingScreen
 import com.sarim.trinity.ui.screens.CallDetailScreen
-import com.sarim.trinity.ui.screens.CallsScreen
-import com.sarim.trinity.ui.screens.ContactsScreen
 import com.sarim.trinity.ui.screens.DialpadScreen
 import com.sarim.trinity.ui.screens.HeldScreen
-import com.sarim.trinity.ui.screens.MessagesScreen
 import com.sarim.trinity.ui.screens.NewContactScreen
 import com.sarim.trinity.ui.screens.NewMessageScreen
 import com.sarim.trinity.ui.screens.PersonScreen
 import com.sarim.trinity.ui.screens.SearchScreen
 import com.sarim.trinity.ui.screens.SettingsScreen
-import com.sarim.trinity.ui.screens.ThreadScreen
 import com.sarim.trinity.sms.MessageNotifier
 import com.sarim.trinity.ui.components.UpdateOverlay
 import com.sarim.trinity.ui.theme.Palette
 import com.sarim.trinity.ui.theme.ThemePrefs
 import com.sarim.trinity.ui.theme.TrinityTheme
+import com.sarim.trinity.ui.v3.V3
+import com.sarim.trinity.ui.v3.V3BottomBar
+import com.sarim.trinity.ui.v3.V3ContactsScreen
+import com.sarim.trinity.ui.v3.V3DialerScreen
+import com.sarim.trinity.ui.v3.V3MessagesScreen
+import com.sarim.trinity.ui.v3.V3RecentsScreen
+import com.sarim.trinity.ui.v3.V3ShieldScreen
+import com.sarim.trinity.ui.v3.V3ThreadScreen
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -111,6 +116,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         MessageNotifier.ensureChannels(this)
         ThemePrefs.load(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         uptake(intent)
         setContent {
             TrinityTheme {
@@ -196,9 +208,10 @@ private fun TrinityApp(
     }
 
     fun parentOf(current: Route): Route = when (current) {
-        is Route.CallDetail, Route.Dialpad -> Route.Tab(0)
+        is Route.CallDetail, Route.Dialpad -> Route.Tab(1)
         is Route.Contact, is Route.NewContact -> Route.Tab(2)
-        Route.Settings, Route.Blocking, Route.Held, Route.Search -> Route.Tab(state.startTab)
+        is Route.Thread, is Route.NewMessage -> Route.Tab(3)
+        Route.Settings, Route.Blocking, Route.Held, Route.Search -> Route.Tab(4)
         else -> Route.Tab(1)
     }
 
@@ -214,8 +227,20 @@ private fun TrinityApp(
         widgetTab.collect { tab ->
             if (tab != null) {
                 widgetTab.value = null
-                // 3 is the Held screen, not a tab index (2 is Contacts).
-                go(if (tab == 3) Route.Held else Route.Tab(tab))
+                // The widget still speaks the old three-tab language: 0 calls,
+                // 1 messages, 2 contacts, 3 held texts. Map it onto the five-tab
+                // layout, and keep 3 as the held-texts screen rather than a tab.
+                if (tab == 3) {
+                    go(Route.Held)
+                } else {
+                    val target = when (tab) {
+                        0 -> 1
+                        1 -> 3
+                        2 -> 2
+                        else -> 1
+                    }
+                    go(Route.Tab(target))
+                }
             }
         }
     }
@@ -280,7 +305,7 @@ private fun TrinityApp(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Palette.Bone)
+            .background(V3.Bg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -309,48 +334,49 @@ private fun TrinityApp(
             ) { current ->
                 when (current) {
                 is Route.Tab -> when (current.index) {
-                    0 -> CallsScreen(
+                    0 -> V3DialerScreen(
                         state = state,
-                        onOpenDialpad = { go(Route.Dialpad) },
-                        onOpenDetail = { go(Route.CallDetail(it)) },
-                        onSearch = { go(Route.Search) },
-                        onBlocking = { go(Route.Blocking) },
-                        onSettings = { go(Route.Settings) },
-                    )
-                    2 -> ContactsScreen(
-                        state = state,
-                        onOpenPerson = { go(Route.Contact(it)) },
-                        onSearch = { go(Route.Search) },
-                        onNewContact = { go(Route.NewContact()) },
-                        onSettings = { go(Route.Settings) },
-                    )
-                    else -> MessagesScreen(
-                        state = state,
-                        onOpenThread = { go(Route.Thread(it)) },
-                        onSearch = { go(Route.Search) },
-                        onNewMessage = { go(Route.NewMessage()) },
                         onNewContact = { go(Route.NewContact(it)) },
-                        onBlocking = { go(Route.Blocking) },
-                        onReview = { go(Route.Held) },
+                    )
+                    1 -> V3RecentsScreen(
+                        state = state,
+                        onOpenDetail = { go(Route.CallDetail(it)) },
+                        onDialpad = { go(Route.Tab(0)) },
+                    )
+                    2 -> V3ContactsScreen(
+                        state = state,
+                        onOpen = { go(Route.Contact(it)) },
+                        onNewContact = { go(Route.NewContact()) },
+                    )
+                    3 -> V3MessagesScreen(
+                        state = state,
+                        onOpen = { go(Route.Thread(it)) },
+                        onNewMessage = { go(Route.NewMessage()) },
+                        onQuarantine = { go(Route.Held) },
+                    )
+                    else -> V3ShieldScreen(
+                        state = state,
                         onSettings = { go(Route.Settings) },
+                        onBlocking = { go(Route.Blocking) },
+                        onHeld = { go(Route.Held) },
                     )
                 }
 
-                is Route.Thread -> ThreadScreen(
+                is Route.Thread -> V3ThreadScreen(
                     state = state,
                     conversation = current.conversation,
                     highlightId = current.highlightId,
-                    onBack = { go(Route.Tab(1)) },
+                    onBack = { go(Route.Tab(3)) },
                     onBlocking = { go(Route.Blocking) },
-                    onNewContact = { go(Route.NewContact(it)) },
-                    onForward = { body -> go(Route.NewMessage(body = body)) },
+                    onQuarantine = { go(Route.Held) },
+                    onOpenPerson = { go(Route.Contact(it)) },
                 )
 
                 is Route.NewMessage -> NewMessageScreen(
                     state = state,
                     initialTo = current.to,
                     initialBody = current.body,
-                    onBack = { go(Route.Tab(1)) },
+                    onBack = { go(Route.Tab(3)) },
                     onSent = { threadId, address ->
                         state.refresh()
                         go(Route.Thread(state.conversationFor(threadId ?: -1L, address)))
@@ -371,13 +397,13 @@ private fun TrinityApp(
                 is Route.CallDetail -> CallDetailScreen(
                     state = state,
                     entry = current.entry,
-                    onBack = { go(Route.Tab(0)) },
+                    onBack = { go(Route.Tab(1)) },
                     onNewContact = { go(Route.NewContact(it)) },
                 )
 
                 Route.Blocking -> BlockingScreen(
                     state = state,
-                    onBack = { go(Route.Tab(state.startTab)) },
+                    onBack = { go(Route.Tab(4)) },
                     onHeld = { go(Route.Held) },
                 )
 
@@ -385,7 +411,7 @@ private fun TrinityApp(
 
                 Route.Dialpad -> DialpadScreen(
                     state = state,
-                    onBack = { go(Route.Tab(0)) },
+                    onBack = { go(Route.Tab(1)) },
                     onNewContact = { go(Route.NewContact(it)) },
                 )
 
@@ -402,7 +428,7 @@ private fun TrinityApp(
 
                 Route.Settings -> SettingsScreen(
                     state = state,
-                    onBack = { go(Route.Tab(state.startTab)) },
+                    onBack = { go(Route.Tab(4)) },
                     onBlocking = { go(Route.Blocking) },
                     onHeld = { go(Route.Held) },
                 )
@@ -423,8 +449,9 @@ private fun TrinityApp(
         }
 
         if (route is Route.Tab) {
-            TrinityTabBar(
+            V3BottomBar(
                 selected = (route as Route.Tab).index,
+                unread = state.unreadTotal,
                 onSelect = { go(Route.Tab(it)) },
             )
         }

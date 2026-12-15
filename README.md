@@ -7,8 +7,16 @@ Trinity replaces three of the stock apps on your phone — Phone, Messages and C
 no trackers and no telemetry, and it does not need an account. Everything it shows
 comes from your own phone: the call log, your SMS, your contacts.
 
-Glass surfaces, rounded shapes and a calm green/blue/teal palette. One look, light
-and dark, the same on every screen.
+The 3.0 experimental interface is built on warm paper surfaces, a single deep-green
+accent, generous spacing and monospaced metadata. One look, light and dark, the
+same on every screen.
+
+## 3.0 experimental
+
+The redesign is available on the `experimental/3.0` branch and as a
+`3.0.0-experimental` pre-release APK. It covers the dialer, recents, contacts,
+messages, threads, the in-call surface and Trinity Shield, and it reads only from
+the phone's own providers — there is no seeded or sample content in the build.
 
 ## What it does
 

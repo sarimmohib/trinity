@@ -71,6 +71,7 @@ import com.sarim.trinity.ui.components.MonoLabel
 import com.sarim.trinity.ui.components.RuleChip
 import com.sarim.trinity.ui.components.SheetAction
 import com.sarim.trinity.ui.theme.Palette
+import com.sarim.trinity.ui.v3.V3
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -625,17 +626,17 @@ private fun EmptyRules(text: String) {
 fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
     Box(
         Modifier
-            .width(44.dp)
-            .height(26.dp)
-            .background(if (on) Palette.Ink else Palette.Wash, CircleShape)
+            .width(48.dp)
+            .height(28.dp)
+            .background(if (on) V3.Green else V3.LineSoft, CircleShape)
             .clickable { onChange(!on) },
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(
             Modifier
                 .padding(3.dp)
-                .size(20.dp)
-                .background(Palette.Paper, CircleShape),
+                .size(22.dp)
+                .background(androidx.compose.ui.graphics.Color.White, CircleShape),
         )
     }
 }

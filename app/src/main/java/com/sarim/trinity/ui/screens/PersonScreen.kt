@@ -71,7 +71,7 @@ import com.sarim.trinity.ui.components.glassBlock
 import com.sarim.trinity.ui.components.uiLabel
 import com.sarim.trinity.ui.formatNumber
 import com.sarim.trinity.ui.relativeStamp
-import com.sarim.trinity.ui.theme.Palette
+import com.sarim.trinity.ui.v3.V3
 
 @Composable
 fun PersonScreen(
@@ -122,7 +122,7 @@ fun PersonScreen(
         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
     )
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(V3.Bg)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -143,7 +143,7 @@ fun PersonScreen(
                     Icon(
                         if (person.starred) Icons.Filled.Star else Icons.Outlined.Star,
                         contentDescription = if (person.starred) "Remove from favourites" else "Add to favourites",
-                        tint = if (person.starred) Palette.Blue else Palette.Ink,
+                        tint = if (person.starred) V3.Ink else V3.Ink,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -151,7 +151,7 @@ fun PersonScreen(
                 Icon(
                     Icons.Outlined.Edit,
                     contentDescription = "Edit contact",
-                    tint = Palette.Ink,
+                    tint = V3.Ink,
                     modifier = Modifier
                         .size(18.dp)
                         .clickable { onEdit(person) },
@@ -160,7 +160,7 @@ fun PersonScreen(
                 Icon(
                     Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Back",
-                    tint = Palette.Ink,
+                    tint = V3.Ink,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable { onBack() },
@@ -191,7 +191,7 @@ fun PersonScreen(
                         person.name,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Palette.Ink,
+                        color = V3.Ink,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -205,7 +205,7 @@ fun PersonScreen(
                             else -> uiLabel("TAP PHOTO TO CHANGE")
                         },
                         size = 7,
-                        color = Palette.Faint,
+                        color = V3.Faint,
                     )
                 }
             }
@@ -213,18 +213,18 @@ fun PersonScreen(
                 Row(
                     Modifier
                         .padding(start = 24.dp, end = 24.dp, bottom = 14.dp)
-                        .background(Palette.Wash, RoundedCornerShape(4.dp))
+                        .background(V3.GreenWash, RoundedCornerShape(4.dp))
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         Icons.Outlined.Shield,
                         contentDescription = null,
-                        tint = Palette.Ink,
+                        tint = V3.Ink,
                         modifier = Modifier.size(12.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    MonoLabel("${hit.label} · ${hit.value}", color = Palette.Ink, size = 8)
+                    MonoLabel("${hit.label} · ${hit.value}", color = V3.Ink, size = 8)
                 }
             }
             Hairline()
@@ -301,7 +301,7 @@ fun PersonScreen(
                 MonoLabel(
                     uiLabel("No calls with this contact yet."),
                     size = 8,
-                    color = Palette.Faint,
+                    color = V3.Faint,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp),
                 )
             } else {
@@ -316,7 +316,7 @@ fun PersonScreen(
             MonoLabel(
                 "NUMBERS · ${person.allNumbers.size}",
                 size = 8,
-                color = Palette.Faint,
+                color = V3.Faint,
                 modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp),
             )
             val waDigits = whatsappJidDigits(info)
@@ -334,19 +334,19 @@ fun PersonScreen(
                             formatNumber(entry.number),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Palette.Ink,
+                            color = V3.Ink,
                         )
                         Spacer(Modifier.height(2.dp))
-                        MonoLabel(entry.label, size = 8, color = Palette.Faint)
+                        MonoLabel(entry.label, size = 8, color = V3.Faint)
                     }
                     if (waDigits != null && ContactChannels.digits(entry.number) == waDigits) {
-                        MonoLabel("WA", color = Palette.Ink, size = 7)
+                        MonoLabel("WA", color = V3.Ink, size = 7)
                         Spacer(Modifier.width(10.dp))
                     }
                     Icon(
                         Icons.Outlined.Phone,
                         contentDescription = "Call ${entry.number}",
-                        tint = Palette.Muted,
+                        tint = V3.Muted,
                         modifier = Modifier.size(17.dp),
                     )
                 }
@@ -357,7 +357,7 @@ fun PersonScreen(
                 MonoLabel(
                     "EMAIL",
                     size = 8,
-                    color = Palette.Faint,
+                    color = V3.Faint,
                     modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp),
                 )
                 person.emails.forEach { address ->
@@ -371,8 +371,8 @@ fun PersonScreen(
                             .padding(horizontal = 24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(address, fontSize = 13.sp, color = Palette.Ink, modifier = Modifier.weight(1f))
-                        MonoLabel("MAIL", color = Palette.Faint, size = 8)
+                        Text(address, fontSize = 13.sp, color = V3.Ink, modifier = Modifier.weight(1f))
+                        MonoLabel("MAIL", color = V3.Faint, size = 8)
                     }
                     Hairline()
                 }
@@ -455,7 +455,7 @@ private fun SectionLabel(text: String) {
     MonoLabel(
         uiLabel(text),
         size = 8,
-        color = Palette.Faint,
+        color = V3.Faint,
         modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp),
     )
 }
@@ -475,10 +475,10 @@ private fun SimpleRow(label: String, hint: String? = null, onClick: () -> Unit) 
                 label,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = Palette.Ink,
+                color = V3.Ink,
                 modifier = Modifier.weight(1f),
             )
-            if (hint != null) MonoLabel(hint, color = Palette.Faint, size = 8)
+            if (hint != null) MonoLabel(hint, color = V3.Faint, size = 8)
         }
         Hairline()
     }
@@ -501,7 +501,7 @@ private fun CallHistoryRow(entry: CallEntry, name: String?, onClick: () -> Unit)
                 else -> Icons.Outlined.CallReceived
             },
             contentDescription = null,
-            tint = Palette.Muted,
+            tint = V3.Muted,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(10.dp))
@@ -510,14 +510,14 @@ private fun CallHistoryRow(entry: CallEntry, name: String?, onClick: () -> Unit)
                 name ?: formatNumber(entry.number),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = Palette.Ink,
+                color = V3.Ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            MonoLabel(entry.detail, size = 8, color = Palette.Faint)
+            MonoLabel(entry.detail, size = 8, color = V3.Faint)
         }
-        MonoLabel(relativeStamp(entry.date), color = Palette.Faint, size = 8)
+        MonoLabel(relativeStamp(entry.date), color = V3.Faint, size = 8)
     }
     Hairline()
 }
@@ -530,11 +530,12 @@ private fun ActionTile(
     tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .height(56.dp)
-            .glassBlock(tint, 18.dp, 2.4f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(V3.GreenWash)
+            .border(1.dp, V3.Line, RoundedCornerShape(16.dp))
             .clickable { onClick() },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -542,10 +543,10 @@ private fun ActionTile(
         Icon(
             icon,
             contentDescription = null,
-            tint = scheme.onPrimaryContainer,
+            tint = V3.GreenDeep,
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(8.dp))
-        MonoLabel(label, color = scheme.onPrimaryContainer, size = 9)
+        MonoLabel(label, color = V3.GreenDeep, size = 9)
     }
 }

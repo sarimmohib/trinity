@@ -1,6 +1,7 @@
 package com.sarim.trinity.ui.components
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithCache
+import com.sarim.trinity.ui.v3.V3
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -648,36 +649,13 @@ fun MonoButton(
 /** The one action that ends a composer: round, filled, at the thumb's reach. */
 @Composable
 fun SendButton(enabled: Boolean, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val material = Palette.isMaterial
-    val background = when {
-        material && enabled -> scheme.primary
-        material -> scheme.surfaceContainerHighest
-        enabled -> Palette.Ink
-        else -> Palette.Wash
-    }
-    val foreground = when {
-        material && enabled -> scheme.onPrimary
-        material -> scheme.onSurfaceVariant
-        enabled -> Palette.Paper
-        else -> Palette.Faint
-    }
+    val background = if (enabled) V3.Green else V3.SlateWash
+    val foreground = if (enabled) androidx.compose.ui.graphics.Color.White else V3.Faint
     Box(
         Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(background)
-            .then(
-                if (material) {
-                    Modifier
-                } else {
-                    Modifier.border(
-                        1.dp,
-                        if (enabled) Palette.Ink else Palette.Line,
-                        CircleShape,
-                    )
-                },
-            )
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center,
     ) {

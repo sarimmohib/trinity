@@ -167,7 +167,7 @@ class TrinityState(private val context: Context, private val scope: CoroutineSco
         private set
 
     fun selectStartTab(index: Int) {
-        val tab = index.coerceIn(0, 2)
+        val tab = index.coerceIn(0, 4)
         startTab = tab
         uiPrefs.edit().putInt("start_tab", tab).apply()
     }

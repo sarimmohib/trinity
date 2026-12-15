@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -56,7 +57,7 @@ import com.sarim.trinity.ui.components.SimChip
 import com.sarim.trinity.ui.components.SimSheet
 import com.sarim.trinity.ui.formatNumber
 import com.sarim.trinity.ui.smsCounter
-import com.sarim.trinity.ui.theme.Palette
+import com.sarim.trinity.ui.v3.V3
 import java.util.Calendar
 
 /**
@@ -191,7 +192,7 @@ fun NewMessageScreen(
         query = ""
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(V3.Bg)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -202,7 +203,7 @@ fun NewMessageScreen(
             Icon(
                 Icons.AutoMirrored.Outlined.ArrowBack,
                 contentDescription = "Back",
-                tint = Palette.Ink,
+                tint = V3.Ink,
                 modifier = Modifier
                     .size(20.dp)
                     .clickable {
@@ -215,7 +216,7 @@ fun NewMessageScreen(
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("New message", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
+                Text("New message", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = V3.Ink)
                 MonoLabel(
                     if (recipients.isEmpty()) {
                         "NO RECIPIENTS YET"
@@ -223,14 +224,14 @@ fun NewMessageScreen(
                         "${recipients.size} RECIPIENT${if (recipients.size == 1) "" else "S"}"
                     },
                     size = 8,
-                    color = Palette.Faint,
+                    color = V3.Faint,
                 )
             }
         }
         Hairline()
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
-            MonoLabel("TO", size = 8, color = Palette.Faint)
+            MonoLabel("TO", size = 8, color = V3.Faint)
             Spacer(Modifier.height(8.dp))
             if (recipients.isNotEmpty()) {
                 Row(
@@ -241,15 +242,15 @@ fun NewMessageScreen(
                         Row(
                             Modifier
                                 .height(30.dp)
-                                .background(Palette.Wash, RoundedCornerShape(15.dp))
-                                .border(1.dp, Palette.Line, RoundedCornerShape(15.dp))
+                                .background(V3.LineSoft, RoundedCornerShape(15.dp))
+                                .border(1.dp, V3.Line, RoundedCornerShape(15.dp))
                                 .clickable { recipients = recipients - recipient }
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MonoLabel(formatNumber(recipient), color = Palette.Ink, size = 9)
+                            MonoLabel(formatNumber(recipient), color = V3.Ink, size = 9)
                             Spacer(Modifier.width(8.dp))
-                            MonoLabel("×", color = Palette.Faint, size = 9)
+                            MonoLabel("×", color = V3.Faint, size = 9)
                         }
                     }
                 }
@@ -258,9 +259,9 @@ fun NewMessageScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .border(1.dp, Palette.Line, RoundedCornerShape(6.dp))
-                    .background(Palette.Paper, RoundedCornerShape(6.dp))
+                    .height(52.dp)
+                    .border(1.dp, V3.Line, RoundedCornerShape(14.dp))
+                    .background(V3.Surface, RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -268,11 +269,11 @@ fun NewMessageScreen(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.sp, color = Palette.Ink),
+                    textStyle = TextStyle(fontSize = 13.sp, color = V3.Ink),
                     decorationBox = { inner ->
                         Box {
                             if (query.isEmpty()) {
-                                Text("Name or number", fontSize = 12.sp, color = Palette.Faint)
+                                Text("Name or number", fontSize = 12.sp, color = V3.Faint)
                             }
                             inner()
                         }
@@ -283,7 +284,7 @@ fun NewMessageScreen(
                     Spacer(Modifier.width(8.dp))
                     MonoLabel(
                         "ADD",
-                        color = Palette.Ink,
+                        color = V3.Ink,
                         size = 8,
                         modifier = Modifier.clickable { addRecipient(digits) },
                     )
@@ -304,7 +305,7 @@ fun NewMessageScreen(
                                 .padding(horizontal = 24.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MonoLabel("USE ${formatNumber(digits)}", color = Palette.Ink, size = 9)
+                            MonoLabel("USE ${formatNumber(digits)}", color = V3.Ink, size = 9)
                         }
                         Hairline()
                     }
@@ -326,9 +327,9 @@ fun NewMessageScreen(
                                 person.name,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Palette.Ink,
+                                color = V3.Ink,
                             )
-                            MonoLabel(formatNumber(person.number), color = Palette.Faint, size = 8)
+                            MonoLabel(formatNumber(person.number), color = V3.Faint, size = 8)
                         }
                     }
                     Hairline()
@@ -340,47 +341,56 @@ fun NewMessageScreen(
         Hairline()
         // The body takes the rest of the screen so Send is pinned to the very bottom.
         Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 14.dp)) {
-            BasicTextField(
-                value = body,
-                onValueChange = { body = it },
-                textStyle = TextStyle(fontSize = 14.sp, color = Palette.Ink, lineHeight = 20.sp),
-                modifier = Modifier
+            Column(
+                Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 90.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (body.isEmpty()) {
-                            Text(
-                                "Write a message",
-                                fontSize = 13.sp,
-                                color = Palette.Faint,
-                            )
-                        }
-                        inner()
-                    }
-                },
-            )
-            Spacer(Modifier.height(10.dp))
-            Hairline()
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(V3.Surface)
+                    .border(1.dp, V3.Line, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
             ) {
-                MonoLabel(
-                    if (body.isBlank()) "NO TEXT YET" else "READY",
-                    color = Palette.Faint,
-                    size = 8,
+                BasicTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    textStyle = TextStyle(fontSize = 15.sp, color = V3.Ink, lineHeight = 21.sp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 132.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (body.isEmpty()) {
+                                Text(
+                                    "Write a message",
+                                    fontSize = 15.sp,
+                                    color = V3.Faint,
+                                )
+                            }
+                            inner()
+                        }
+                    },
                 )
-                MonoLabel(smsCounter(body), color = Palette.Faint, size = 8)
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(V3.LineSoft))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    MonoLabel(
+                        if (body.isBlank()) "NO TEXT YET" else "READY",
+                        color = V3.Faint,
+                        size = 8,
+                    )
+                    MonoLabel(smsCounter(body), color = V3.Faint, size = 8)
+                }
             }
             if (mmsStatus != null) {
                 Spacer(Modifier.height(6.dp))
-                MonoLabel(mmsStatus.orEmpty(), color = Palette.Faint, size = 8)
+                MonoLabel(mmsStatus.orEmpty(), color = V3.Faint, size = 8)
             }
             scheduleNote?.let { note ->
                 Spacer(Modifier.height(6.dp))
-                MonoLabel(note, color = Palette.Faint, size = 8)
+                MonoLabel(note, color = V3.Faint, size = 8)
             }
         }
 
@@ -398,11 +408,11 @@ fun NewMessageScreen(
                     onClick = { commitSchedule() },
                 )
                 Spacer(Modifier.width(10.dp))
-                MonoLabel(scheduleDay(at), color = Palette.Faint, size = 8)
+                MonoLabel(scheduleDay(at), color = V3.Faint, size = 8)
                 Spacer(Modifier.weight(1f))
                 MonoLabel(
                     "CLEAR",
-                    color = Palette.Faint,
+                    color = V3.Faint,
                     size = 8,
                     modifier = Modifier.clickable { scheduleAt = null },
                 )

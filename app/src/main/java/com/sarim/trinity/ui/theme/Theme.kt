@@ -304,26 +304,26 @@ private fun expressiveScheme(dark: Boolean): ColorScheme = if (dark) {
     )
 } else {
     lightColorScheme(
-        primary = Color(0xFF2E7A61),
+        primary = Color(0xFF16A36A),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFB8E6D6),
-        onPrimaryContainer = Color(0xFF07301F),
+        primaryContainer = Color(0xFFE7F6EE),
+        onPrimaryContainer = Color(0xFF0B3D29),
         secondary = Color(0xFF2B5D8C),
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFFCFE4FF),
-        onSecondaryContainer = Color(0xFF001C36),
+        secondaryContainer = Color(0xFFE3EEF9),
+        onSecondaryContainer = Color(0xFF0A2742),
         tertiary = Color(0xFF1F7A8C),
         onTertiary = Color.White,
         tertiaryContainer = Color(0xFFBDEAF2),
         onTertiaryContainer = Color(0xFF00252C),
-        background = Color(0xFFF3F8F5),
-        onBackground = Color(0xFF171D1A),
-        surface = Color(0xFFFAFDFB),
-        onSurface = Color(0xFF171D1A),
-        surfaceVariant = Color(0xFFE0EAE4),
-        onSurfaceVariant = Color(0xFF3F4944),
-        outline = Color(0xFF6F7973),
-        outlineVariant = Color(0xFFBFC9C3),
+        background = Color(0xFFF6F3EB),
+        onBackground = Color(0xFF121815),
+        surface = Color(0xFFFBFAF5),
+        onSurface = Color(0xFF121815),
+        surfaceVariant = Color(0xFFF0EDE3),
+        onSurfaceVariant = Color(0xFF6B726C),
+        outline = Color(0xFF9AA19B),
+        outlineVariant = Color(0xFFE8E4D8),
     )
 }
 
@@ -417,11 +417,9 @@ fun TrinityTheme(
     // Paper is ink on paper and has no dark form; the Material looks follow the
     // user's choice, falling back to the system.
     val systemDark = isSystemInDarkTheme()
-    val dark = when (ThemePrefs.brightness) {
-        Brightness.Light -> false
-        Brightness.Dark -> true
-        Brightness.System -> systemDark
-    }
+    // The v3 redesign is a light, warm-paper interface. It stays light whatever
+    // the system theme says so the cards and hairlines always read the same.
+    val dark = false
     val scheme = remember(dark) { expressiveScheme(dark) }
     Palette.apply(scheme, dark)
     // The window behind the status bar has to match the page, or a cream band shows
