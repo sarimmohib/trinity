@@ -304,10 +304,19 @@ private fun HeroCard(blockedCalls: Int, heldTexts: Int, daily: List<Int>, onHist
                 Text("This week", fontSize = 12.sp, color = V3.Muted)
             }
         }
-        Sparkline(
-            values = daily,
-            modifier = Modifier.fillMaxWidth().height(74.dp).padding(start = 16.dp, end = 16.dp, top = 14.dp),
-        )
+        if (blockedCalls == 0 && heldTexts == 0) {
+            Text(
+                "No blocked calls or held texts in the last seven days.",
+                fontSize = 13.sp,
+                color = V3.Muted,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+            )
+        } else {
+            Sparkline(
+                values = daily,
+                modifier = Modifier.fillMaxWidth().height(74.dp).padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            )
+        }
         Hairline()
         Row(
             Modifier
