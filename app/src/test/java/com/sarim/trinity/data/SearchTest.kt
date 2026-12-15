@@ -110,6 +110,25 @@ class SearchTest {
         assertEquals(listOf(1L), Search.contacts("7712008", listOf(person)).map { it.id })
     }
 
+
+    @Test
+    fun contacts_t9DigitQueryMatchesContactName() {
+        val people = listOf(
+            Person(id = 1L, name = "Zaid", number = "03007712008"),
+            Person(id = 2L, name = "Ali Khan", number = "03007712009"),
+        )
+        assertEquals(listOf(2L), Search.contacts("254", people).map { it.id })
+    }
+
+    @Test
+    fun calls_t9DigitQueryMatchesCallerName() {
+        val calls = listOf(
+            call(1L, "Ali Khan", "03007712008", 100L),
+            call(2L, "Zaid", "03007712009", 200L),
+        )
+        assertEquals(listOf(1L), Search.calls("254", calls).map { it.id })
+    }
+
     private fun call(id: Long, name: String, number: String, date: Long) = CallEntry(
         id = id,
         number = number,

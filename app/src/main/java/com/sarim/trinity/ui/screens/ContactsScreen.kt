@@ -55,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import com.sarim.trinity.data.BlockMatcher
 import com.sarim.trinity.data.ContactDuplicates
 import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.components.BottomAction
 import com.sarim.trinity.ui.components.EmptyNote
@@ -126,6 +127,7 @@ fun ContactsScreen(
                     it.number.filter { c -> c.isDigit() }.contains(digits)
                 } -> true
                 person.emails.any { it.contains(needle, ignoreCase = true) } -> true
+                T9.isT9NameQuery(needle) && T9.matchName(needle, person.name) != null -> true
                 else -> false
             }
         }
@@ -210,7 +212,7 @@ fun ContactsScreen(
                 Modifier
                     .fillMaxWidth()
                     .height(46.dp)
-                    .glassBlock(Palette.Accents[2], 23.dp)
+                    .glassBlock(Palette.Accents[2 % Palette.Accents.size], 23.dp)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -223,7 +225,7 @@ fun ContactsScreen(
                 Spacer(Modifier.width(9.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) {
-                        Text("Name, number or email", fontSize = 12.sp, color = Palette.Faint)
+                        Text("Name, number, T9 or email", fontSize = 12.sp, color = Palette.Faint)
                     }
                     BasicTextField(
                         value = query,

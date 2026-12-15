@@ -310,9 +310,12 @@ object Search {
     private fun preview(body: String): String = body.replace('\n', ' ').trim().take(96)
 
     /** In-memory call filter: best rank first, newest first when ranks tie. */
-    fun calls(query: String, calls: List<CallEntry>): List<CallEntry> =
-        calls.mapNotNull { entry ->
-            val score = maxOf(rank(query, entry.name.orEmpty()), rank(query, entry.number))
+    fun calls(query: String, calls: List<CallEntry>): List<CallEntry> {
+        val q = query.trim()
+        val tryT9 = q.length >= 3 && T9.isT9NameQuery(q)
+        return calls.mapNotNull { entry ->
+            val t9Tier = if (tryT9) t9NameTier(q, entry.name.orEmpty()) else 0
+            val score = maxOf(rank(query, entry.name.orEmpty()), rank(query, entry.number), t9Tier)
             if (score == 0) null else score to entry
         }
             .sortedWith(
@@ -320,12 +323,16 @@ object Search {
                     .thenByDescending { it.second.date },
             )
             .map { it.second }
+    }
 
     /** In-memory contact filter: best rank first, alphabetical by name when ranks tie. */
-    fun contacts(query: String, contacts: List<Person>): List<Person> =
-        contacts.mapNotNull { person ->
-            val numberScore = person.allNumbers.maxOf { rank(query, it.number) }
-            val score = maxOf(rank(query, person.name), rank(query, person.number), numberScore)
+    fun contacts(query: String, contacts: List<Person>): List<Person> {
+        val q = query.trim()
+        val tryT9 = q.length >= 3 && T9.isT9NameQuery(q)
+        return contacts.mapNotNull { person ->
+            val numberScore = person.allNumbers.maxOfOrNull { rank(query, it.number) } ?: 0
+            val t9Tier = if (tryT9) t9NameTier(q, person.name) else 0
+            val score = maxOf(rank(query, person.name), rank(query, person.number), numberScore, t9Tier)
             if (score == 0) null else score to person
         }
             .sortedWith(
@@ -333,6 +340,16 @@ object Search {
                     .thenBy { it.second.name.lowercase() },
             )
             .map { it.second }
+    }
+
+    private fun t9NameTier(digitsQuery: String, name: String): Int {
+        val hit = T9.matchName(digitsQuery, name) ?: return 0
+        return when {
+            hit.score >= T9.SCORE_NAME_PREFIX -> 3
+            hit.score >= T9.SCORE_WORD_BOUNDARY -> 2
+            else -> 1
+        }
+    }
 
     /** Best tier across every field a message row can match. */
     private fun score(query: String, body: String, address: String, name: String?): Int =

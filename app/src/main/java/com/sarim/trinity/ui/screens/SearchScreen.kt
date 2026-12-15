@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.sarim.trinity.data.CallEntry
 import com.sarim.trinity.data.MessageHit
 import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.components.Avatar
 import com.sarim.trinity.ui.components.EmptyNote
@@ -410,20 +411,40 @@ private fun ContactHitRow(person: Person, query: String, onClick: () -> Unit) {
 /** A search hit reads as inverted ink — no colour, still unmistakable. */
 @Composable
 private fun highlight(text: String, query: String): AnnotatedString {
-    if (query.isBlank()) return AnnotatedString(text)
-    return buildAnnotatedString {
-        var index = 0
-        while (index < text.length) {
-            val found = text.indexOf(query, index, ignoreCase = true)
-            if (found < 0) {
-                append(text.substring(index))
-                break
+    val q = query.trim()
+    if (q.isEmpty()) return AnnotatedString(text)
+    if (text.contains(q, ignoreCase = true)) {
+        return buildAnnotatedString {
+            var index = 0
+            while (index < text.length) {
+                val found = text.indexOf(q, index, ignoreCase = true)
+                if (found < 0) {
+                    append(text.substring(index))
+                    break
+                }
+                append(text.substring(index, found))
+                withStyle(SpanStyle(background = Palette.Ink, color = Palette.Paper)) {
+                    append(text.substring(found, found + q.length))
+                }
+                index = found + q.length
             }
-            append(text.substring(index, found))
-            withStyle(SpanStyle(background = Palette.Ink, color = Palette.Paper)) {
-                append(text.substring(found, found + query.length))
-            }
-            index = found + query.length
         }
     }
+    if (T9.isT9NameQuery(q)) {
+        val indices = T9.matchName(q, text)?.nameMatchIndices.orEmpty()
+        if (indices.isNotEmpty()) {
+            return buildAnnotatedString {
+                text.forEachIndexed { idx, ch ->
+                    if (idx in indices) {
+                        withStyle(SpanStyle(background = Palette.Ink, color = Palette.Paper)) {
+                            append(ch)
+                        }
+                    } else {
+                        append(ch)
+                    }
+                }
+            }
+        }
+    }
+    return AnnotatedString(text)
 }

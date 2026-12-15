@@ -39,6 +39,7 @@ object CallNotifier {
     const val ACTION_HANGUP = "com.sarim.trinity.call.HANGUP"
     const val ACTION_MUTE = "com.sarim.trinity.call.MUTE"
     const val ACTION_SPEAKER = "com.sarim.trinity.call.SPEAKER"
+    const val ACTION_HOLD = "com.sarim.trinity.call.HOLD"
 
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
@@ -92,12 +93,20 @@ object CallNotifier {
             builder.setFullScreenIntent(open, true)
             ring(context)
         } else {
+            val statusText = when {
+                call.holding -> "On hold"
+                call.audioRoute != CallAudioRouteType.EARPIECE -> call.audioRouteLabel
+                else -> null
+            }
+            if (statusText != null) {
+                builder.setContentText(statusText)
+            }
             builder
                 // The counter: the clock runs from the moment the call connected,
                 // not from when the card was drawn.
-                .setUsesChronometer(true)
+                .setUsesChronometer(call.active && call.connectTime > 0L)
                 .setWhen(if (call.connectTime > 0L) call.connectTime else System.currentTimeMillis())
-                .setShowWhen(true)
+                .setShowWhen(call.active)
                 .addAction(0, if (call.muted) "Unmute" else "Mute", action(context, ACTION_MUTE, 4))
                 .addAction(
                     0,
@@ -187,7 +196,7 @@ object CallNotifier {
     }
 }
 
-/** Answer, decline, mute, speaker or hang up from the call notification itself. */
+/** Answer, decline, mute, speaker, hold or hang up from the call notification itself. */
 class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
@@ -196,6 +205,7 @@ class CallActionReceiver : BroadcastReceiver() {
             CallNotifier.ACTION_HANGUP -> TrinityInCallService.hangUp()
             CallNotifier.ACTION_MUTE -> TrinityInCallService.toggleMute()
             CallNotifier.ACTION_SPEAKER -> TrinityInCallService.toggleSpeaker()
+            CallNotifier.ACTION_HOLD -> TrinityInCallService.toggleHold()
         }
     }
 }

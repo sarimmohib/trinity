@@ -1,10 +1,8 @@
 package com.sarim.trinity.call
-import com.sarim.trinity.ui.components.glassBlock
 
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.telecom.Call
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -18,17 +16,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,10 +52,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarim.trinity.ui.components.Avatar
 import com.sarim.trinity.ui.components.Hairline
+import com.sarim.trinity.ui.components.InkSheet
 import com.sarim.trinity.ui.components.MonoLabel
+import com.sarim.trinity.ui.components.SheetAction
+import com.sarim.trinity.ui.components.glassBlock
 import com.sarim.trinity.ui.formatNumber
 import com.sarim.trinity.ui.theme.Palette
-import com.sarim.trinity.ui.theme.ThemePrefs
 import com.sarim.trinity.ui.theme.TrinityTheme
 import kotlinx.coroutines.delay
 
@@ -84,11 +89,15 @@ class InCallActivity : ComponentActivity() {
 /** How long a finished call stays up, saying how it ended, before the screen closes. */
 private const val ENDED_SCREEN_MS = 2_500L
 
+private fun accent(index: Int) = Palette.Accents[index % Palette.Accents.size]
+
 @Composable
 private fun CallSurface(onClose: () -> Unit) {
     val calls = CallUi.calls
     val primary = CallUi.live
     val finished = CallUi.last
+    val audioEndpoints = CallUi.audioEndpoints
+    val activeAudio = CallUi.activeAudioEndpoint
     // A call that has just ended stays up for a moment, saying how it ended.
     val call = primary ?: finished
     val over = call?.ended == true
@@ -99,6 +108,7 @@ private fun CallSurface(onClose: () -> Unit) {
     var sent by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var addNumber by remember { mutableStateOf("") }
+    var audioSheetOpen by remember { mutableStateOf(false) }
 
     // No call left closes the screen — after a moment on how the last one ended, when
     // there is something to say. A new call arriving cancels the wait, because the
@@ -107,6 +117,7 @@ private fun CallSurface(onClose: () -> Unit) {
         when {
             calls.isNotEmpty() -> seen = true
             finished != null -> {
+                audioSheetOpen = false
                 delay(ENDED_SCREEN_MS)
                 onClose()
             }
@@ -135,192 +146,252 @@ private fun CallSurface(onClose: () -> Unit) {
     }
 
     val seconds = if (answeredAt == 0L) 0 else ((clock - answeredAt) / 1000L).toInt()
+    val currentRouteType = activeAudio?.type ?: call?.audioRoute ?: CallAudioRouteType.EARPIECE
+    val routeStatus = CallAudioRouting.shortStatusLabel(currentRouteType)
+    val showAudioPicker = CallAudioRouting.needsPicker(audioEndpoints)
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .background(Palette.Bone),
+            .background(Palette.Bone)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MonoLabel(
-                when {
-                    call == null -> "CALL OVER"
-                    call.ended -> "CALL OVER"
-                    call.ending -> "ENDING CALL"
-                    call.ringing -> "INCOMING CALL"
-                    call.holding -> "ON HOLD"
-                    call.active -> if (call.speaker) "IN CALL · SPEAKER" else "IN CALL · HANDSET"
-                    else -> ""
-                },
-                size = 9,
-            )
-        }
-        Hairline()
-
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(36.dp))
-            Avatar(
-                initials = initials(call?.name),
-                filled = true,
-                size = 88,
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                call?.name ?: formatNumber(call?.number.orEmpty()),
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = Palette.Ink,
-            )
-            if (call?.name != null) {
-                Spacer(Modifier.height(3.dp))
-                MonoLabel(formatNumber(call.number), size = 10)
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                when {
-                    call?.ended == true -> call.outcome
-                    call?.ending == true -> "ENDING"
-                    call?.active == true -> formatDuration(seconds)
-                    call?.ringing == true -> "RINGING"
-                    call?.holding == true -> "ON HOLD"
-                    else -> "CALLING"
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = if (over) 24.sp else 34.sp,
-                color = if (call?.active == true || over) Palette.Ink else Palette.Faint,
-            )
-            Spacer(Modifier.height(6.dp))
-            MonoLabel(
-                when {
-                    call == null -> "ENDED"
-                    call.ended -> endSummary(call)
-                    call.ringing -> "INCOMING"
-                    call.holding -> "ON HOLD"
-                    call.active -> "CONNECTED"
-                    else -> ""
-                },
-                size = 8,
-                color = Palette.Faint,
-            )
-        }
-
-        // The ADD CALL control must be reachable with one active call — that is how a
-        // second call is placed. Per-call rows below are shown only when there are two.
-        if (calls.isNotEmpty() && !over) {
-            OtherCalls(
-                calls = calls,
-                primaryId = primary?.id,
-                adding = adding,
-                addNumber = addNumber,
-                onAddNumber = { addNumber = it },
-                onToggleAdding = { adding = it },
-                onAddDone = {
-                    addNumber = ""
-                    adding = false
-                },
-            )
-        }
-
-        // Nothing to mute or key into once the call is over.
-        if (!over) Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CallTile("MUTE", Icons.Outlined.MicOff, call?.muted == true, Modifier.weight(1f)) {
-                TrinityInCallService.mute(call?.muted != true)
-            }
-            CallTile("SPEAKER", Icons.Outlined.VolumeUp, call?.speaker == true, Modifier.weight(1f)) {
-                TrinityInCallService.speaker(call?.speaker != true)
-            }
-            CallTile("KEYPAD", Icons.Outlined.Dialpad, keys, Modifier.weight(1f)) { keys = !keys }
-        }
-
-        if (keys && !over) {
-            Column(
+        Column(Modifier.fillMaxSize()) {
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MonoLabel(
+                    when {
+                        call == null -> "CALL OVER"
+                        call.ended -> "CALL OVER"
+                        call.ending -> "ENDING CALL"
+                        call.ringing -> "INCOMING CALL"
+                        call.holding -> "ON HOLD · $routeStatus"
+                        call.active -> "IN CALL · $routeStatus"
+                        else -> "CALLING · $routeStatus"
+                    },
+                    size = 9,
+                )
+            }
+            Hairline()
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("*", "0", "#"),
-                ).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { key ->
-                            Box(
-                                Modifier
-                                    .size(50.dp)
-                                    .glassBlock(Palette.Accents[1], 25.dp, 1.1f)
-                                    .clickable {
-                                        TrinityInCallService.tone(key.first())
-                                        sent += key
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    key,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 17.sp,
-                                    color = Palette.Ink,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                MonoLabel(
-                    if (sent.isEmpty()) "NO DIGITS SENT" else "SENT · $sent",
-                    size = 8,
+                Spacer(Modifier.height(36.dp))
+                Avatar(
+                    initials = initials(call?.name),
+                    filled = true,
+                    size = 88,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    call?.name ?: formatNumber(call?.number.orEmpty()),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
                     color = Palette.Ink,
                 )
+                if (call?.name != null) {
+                    Spacer(Modifier.height(3.dp))
+                    MonoLabel(formatNumber(call.number), size = 10)
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    when {
+                        call?.ended == true -> call.outcome
+                        call?.ending == true -> "ENDING"
+                        call?.active == true -> formatDuration(seconds)
+                        call?.ringing == true -> "RINGING"
+                        call?.holding == true -> "ON HOLD"
+                        else -> "CALLING"
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = if (over) 24.sp else 34.sp,
+                    color = if (call?.active == true || over) Palette.Ink else Palette.Faint,
+                )
+                Spacer(Modifier.height(6.dp))
+                MonoLabel(
+                    when {
+                        call == null -> "ENDED"
+                        call.ended -> endSummary(call)
+                        call.ringing -> "INCOMING"
+                        call.holding -> "ON HOLD"
+                        call.active -> if (currentRouteType == CallAudioRouteType.BLUETOOTH) {
+                            "CONNECTED · ${(activeAudio?.label ?: call.audioRouteLabel).uppercase()}"
+                        } else {
+                            "CONNECTED"
+                        }
+                        else -> ""
+                    },
+                    size = 8,
+                    color = Palette.Faint,
+                )
+            }
+
+            // The ADD CALL control must be reachable with one active call — that is how a
+            // second call is placed. Per-call rows below are shown only when there are two.
+            if (calls.isNotEmpty() && !over) {
+                OtherCalls(
+                    calls = calls,
+                    primaryId = primary?.id,
+                    adding = adding,
+                    addNumber = addNumber,
+                    onAddNumber = { addNumber = it },
+                    onToggleAdding = { adding = it },
+                    onAddDone = {
+                        addNumber = ""
+                        adding = false
+                    },
+                )
+            }
+
+            // Nothing to mute, hold, route or key into once the call is over.
+            if (!over) {
+                val audioTileIcon = when (currentRouteType) {
+                    CallAudioRouteType.BLUETOOTH -> Icons.Outlined.BluetoothAudio
+                    CallAudioRouteType.WIRED_HEADSET -> Icons.Outlined.Headset
+                    else -> Icons.Outlined.VolumeUp
+                }
+                val audioTileLabel = when {
+                    showAudioPicker -> when (currentRouteType) {
+                        CallAudioRouteType.BLUETOOTH -> "BT AUDIO"
+                        CallAudioRouteType.WIRED_HEADSET -> "HEADSET"
+                        CallAudioRouteType.SPEAKER -> "SPEAKER"
+                        else -> "AUDIO"
+                    }
+                    else -> "SPEAKER"
+                }
+                val audioTileActive = currentRouteType == CallAudioRouteType.SPEAKER ||
+                    currentRouteType == CallAudioRouteType.BLUETOOTH
+                val holdEnabled = call?.canHold == true || call?.holding == true
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CallTile("MUTE", Icons.Outlined.MicOff, call?.muted == true, Modifier.weight(1f)) {
+                        TrinityInCallService.mute(call?.muted != true)
+                    }
+                    CallTile(audioTileLabel, audioTileIcon, audioTileActive, Modifier.weight(1f)) {
+                        if (showAudioPicker) {
+                            audioSheetOpen = true
+                        } else {
+                            TrinityInCallService.speaker(call?.speaker != true)
+                        }
+                    }
+                    CallTile(
+                        label = if (call?.holding == true) "RESUME" else "HOLD",
+                        icon = if (call?.holding == true) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                        active = call?.holding == true,
+                        modifier = Modifier.weight(1f),
+                        enabled = holdEnabled,
+                    ) {
+                        if (holdEnabled) TrinityInCallService.toggleHold()
+                    }
+                    CallTile("KEYPAD", Icons.Outlined.Dialpad, keys, Modifier.weight(1f)) { keys = !keys }
+                }
+            }
+
+            if (keys && !over) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9"),
+                        listOf("*", "0", "#"),
+                    ).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { key ->
+                                Box(
+                                    Modifier
+                                        .size(50.dp)
+                                        .glassBlock(accent(1), 25.dp, 1.1f)
+                                        .clickable {
+                                            TrinityInCallService.tone(key.first())
+                                            sent += key
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        key,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 17.sp,
+                                        color = Palette.Ink,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    MonoLabel(
+                        if (sent.isEmpty()) "NO DIGITS SENT" else "SENT · $sent",
+                        size = 8,
+                        color = Palette.Ink,
+                    )
+                }
+            }
+
+            Column(Modifier.padding(24.dp)) {
+                if (over) {
+                    Pill(
+                        label = "DONE",
+                        filled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { onClose() }
+                } else if (call?.ringing == true) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill(
+                            label = "DECLINE",
+                            filled = false,
+                            modifier = Modifier.weight(1f),
+                        ) { TrinityInCallService.decline() }
+                        Pill(
+                            label = "ANSWER",
+                            filled = true,
+                            modifier = Modifier.weight(1f),
+                        ) { TrinityInCallService.answer() }
+                    }
+                } else {
+                    Pill(
+                        label = "END CALL",
+                        filled = true,
+                        showIcon = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { TrinityInCallService.hangUp() }
+                }
             }
         }
 
-        Column(Modifier.padding(24.dp)) {
-            if (over) {
-                Pill(
-                    label = "DONE",
-                    filled = false,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { onClose() }
-            } else if (call?.ringing == true) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Pill(
-                        label = "DECLINE",
-                        filled = false,
-                        modifier = Modifier.weight(1f),
-                    ) { TrinityInCallService.decline() }
-                    Pill(
-                        label = "ANSWER",
-                        filled = true,
-                        modifier = Modifier.weight(1f),
-                    ) { TrinityInCallService.answer() }
-                }
-            } else {
-                Pill(
-                    label = "END CALL",
-                    filled = true,
-                    showIcon = true,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { TrinityInCallService.hangUp() }
-            }
+        if (audioSheetOpen && !over && audioEndpoints.isNotEmpty()) {
+            InkSheet(
+                title = "AUDIO OUTPUT",
+                actions = audioEndpoints.map { endpoint ->
+                    SheetAction(
+                        label = endpoint.label,
+                        hint = if (endpoint.active) "ACTIVE" else CallAudioRouting.shortStatusLabel(endpoint.type),
+                    ) {
+                        TrinityInCallService.selectAudioRoute(endpoint.id)
+                        audioSheetOpen = false
+                    }
+                },
+                onDismiss = { audioSheetOpen = false },
+            )
         }
     }
 }
@@ -340,7 +411,7 @@ private fun OtherCalls(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 6.dp)
-            .glassBlock(Palette.Accents[2], 18.dp, 1f)
+            .glassBlock(accent(2), 18.dp, 1f)
             .padding(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -528,30 +599,39 @@ private fun CallTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     active: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Column(
         modifier
             .height(62.dp)
             .glassBlock(
-                if (active) Palette.Green else Palette.Accents[(label.hashCode() and 0x7FFFFFFF) % Palette.Accents.size],
+                if (active) Palette.Green else accent(label.hashCode() and 0x7FFFFFFF),
                 22.dp,
-                if (active) 3f else 0.9f,
+                if (active) 3f else if (enabled) 0.9f else 0.45f,
             )
-            .clickable { onClick() },
+            .clickable(enabled = enabled) { onClick() },
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             icon,
             contentDescription = label,
-            tint = if (active) androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer else Palette.Ink,
+            tint = when {
+                active -> androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+                enabled -> Palette.Ink
+                else -> Palette.Faint
+            },
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.height(5.dp))
         MonoLabel(
             label,
-            color = if (active) androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer else Palette.Muted,
+            color = when {
+                active -> androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+                enabled -> Palette.Muted
+                else -> Palette.Faint
+            },
             size = 7,
         )
     }

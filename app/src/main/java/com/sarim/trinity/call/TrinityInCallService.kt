@@ -1,6 +1,7 @@
 package com.sarim.trinity.call
 
 import android.Manifest
+import android.bluetooth.BluetoothDevice
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,12 +9,17 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.OutcomeReceiver
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
 import android.telecom.DisconnectCause
 import android.telecom.InCallService
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +43,12 @@ data class LiveCall(
     val endCode: Int = -1,
     /** Seconds the call was actually connected for; 0 if it never was. */
     val talkSeconds: Int = 0,
+    /** Current logical audio output route (earpiece, speaker, Bluetooth, wired headset). */
+    val audioRoute: CallAudioRouteType = if (speaker) CallAudioRouteType.SPEAKER else CallAudioRouteType.EARPIECE,
+    /** Human-readable name of the active audio route or Bluetooth device. */
+    val audioRouteLabel: String = CallAudioRouting.defaultLabel(audioRoute),
+    /** True when Telecom allows holding or resuming this call. */
+    val canHold: Boolean = false,
 ) {
     val ringing: Boolean get() = state == Call.STATE_RINGING
     val active: Boolean get() = state == Call.STATE_ACTIVE
@@ -88,6 +100,12 @@ object CallUi {
     /** The call the main card and the notification follow: ringing first, else active/held. */
     var primaryId by mutableStateOf<Long?>(null)
 
+    /** Available audio output routes for the active call session. */
+    var audioEndpoints by mutableStateOf<List<CallAudioEndpointOption>>(emptyList())
+
+    /** Currently selected audio output route, if known. */
+    var activeAudioEndpoint by mutableStateOf<CallAudioEndpointOption?>(null)
+
     /** Compatibility for single-call readers: the primary, or the first call. */
     val live: LiveCall?
         get() = calls.firstOrNull { it.id == primaryId } ?: calls.firstOrNull()
@@ -126,6 +144,11 @@ class TrinityInCallService : InCallService() {
     private val calls = LinkedHashMap<Long, Tracked>()
     private var nextId = 1L
 
+    // API 34+ endpoint state; unused on API 26-33 where CallAudioState is authoritative.
+    private var currentEndpoint: Any? = null
+    private var availableEndpoints: List<Any> = emptyList()
+    private var endpointMuted: Boolean? = null
+
     private val watcher = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) = publish()
 
@@ -140,6 +163,7 @@ class TrinityInCallService : InCallService() {
     override fun onDestroy() {
         if (running === this) running = null
         detachAll()
+        clearAudioState()
         CallUi.calls = emptyList()
         CallUi.primaryId = null
         leaveForeground()
@@ -184,16 +208,50 @@ class TrinityInCallService : InCallService() {
         CallUi.last = finished
         publish()
         if (calls.isEmpty()) {
+            clearAudioState()
             leaveForeground()
             CallNotifier.clear(this)
         }
     }
 
-    override fun onCallAudioStateChanged(audioState: CallAudioState?) = publish()
+    @Suppress("DEPRECATION")
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        super.onCallAudioStateChanged(audioState)
+        publish()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
+        super.onCallEndpointChanged(callEndpoint)
+        currentEndpoint = callEndpoint
+        publish()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onAvailableCallEndpointsChanged(availableEndpoints: List<CallEndpoint>) {
+        super.onAvailableCallEndpointsChanged(availableEndpoints)
+        this.availableEndpoints = availableEndpoints
+        publish()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onMuteStateChanged(isMuted: Boolean) {
+        super.onMuteStateChanged(isMuted)
+        endpointMuted = isMuted
+        publish()
+    }
 
     private fun detachAll() {
         calls.values.forEach { runCatching { it.call.unregisterCallback(watcher) } }
         calls.clear()
+    }
+
+    private fun clearAudioState() {
+        currentEndpoint = null
+        availableEndpoints = emptyList()
+        endpointMuted = null
+        CallUi.audioEndpoints = emptyList()
+        CallUi.activeAudioEndpoint = null
     }
 
     /** Rebuilds the whole list from the tracked calls and follows the primary one. */
@@ -201,9 +259,15 @@ class TrinityInCallService : InCallService() {
         if (calls.isEmpty()) {
             CallUi.calls = emptyList()
             CallUi.primaryId = null
+            CallUi.audioEndpoints = emptyList()
+            CallUi.activeAudioEndpoint = null
             return
         }
-        val live = calls.values.map { buildLive(it) }
+        val (options, activeOption, muted) = resolveAudioState()
+        CallUi.audioEndpoints = options
+        CallUi.activeAudioEndpoint = activeOption
+
+        val live = calls.values.map { buildLive(it, activeOption, muted) }
         val primary = live.firstOrNull { it.ringing }
             ?: live.firstOrNull { it.active || it.holding }
             ?: live.firstOrNull { !it.ended }
@@ -225,26 +289,129 @@ class TrinityInCallService : InCallService() {
         runCatching { com.sarim.trinity.widget.TrinityWidgetProvider.refresh(this) }
     }
 
-    private fun buildLive(tracked: Tracked): LiveCall {
+    private fun resolveAudioState(): Triple<List<CallAudioEndpointOption>, CallAudioEndpointOption?, Boolean> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val api34 = resolveAudioStateApi34()
+            if (api34 != null) return api34
+        }
+        return resolveAudioStateLegacy()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun resolveAudioStateApi34(): Triple<List<CallAudioEndpointOption>, CallAudioEndpointOption?, Boolean>? {
+        val current = (currentEndpoint as? CallEndpoint) ?: runCatching { currentCallEndpoint }.getOrNull()
+        val rawEndpoints = availableEndpoints.mapNotNull { it as? CallEndpoint }
+        val list = if (rawEndpoints.isNotEmpty()) rawEndpoints else listOfNotNull(current)
+        if (list.isEmpty()) return null
+
+        val snapshots = list.map { ep ->
+            CallEndpointSnapshot(
+                id = ep.identifier.toString(),
+                name = ep.endpointName.toString(),
+                type = mapEndpointType(ep.endpointType),
+            )
+        }
+        val activeId = current?.identifier?.toString()
+        val options = CallAudioRouting.fromCallEndpointInfo(snapshots, activeId)
+        val active = options.firstOrNull { it.active } ?: current?.let { ep ->
+            val type = mapEndpointType(ep.endpointType)
+            CallAudioEndpointOption(
+                id = ep.identifier.toString(),
+                label = ep.endpointName.toString().trim().ifBlank { CallAudioRouting.defaultLabel(type) },
+                type = type,
+                active = true,
+            )
+        }
+        @Suppress("DEPRECATION")
+        val muted = endpointMuted ?: (callAudioState?.isMuted == true)
+        return Triple(options, active, muted)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun mapEndpointType(type: Int): CallAudioRouteType = when (type) {
+        CallEndpoint.TYPE_EARPIECE -> CallAudioRouteType.EARPIECE
+        CallEndpoint.TYPE_SPEAKER -> CallAudioRouteType.SPEAKER
+        CallEndpoint.TYPE_BLUETOOTH -> CallAudioRouteType.BLUETOOTH
+        CallEndpoint.TYPE_WIRED_HEADSET -> CallAudioRouteType.WIRED_HEADSET
+        CallEndpoint.TYPE_STREAMING -> CallAudioRouteType.STREAMING
+        else -> CallAudioRouteType.UNKNOWN
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveAudioStateLegacy(): Triple<List<CallAudioEndpointOption>, CallAudioEndpointOption?, Boolean> {
+        val audio = callAudioState ?: return Triple(emptyList(), null, endpointMuted == true)
+        val btDevices = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                audio.supportedBluetoothDevices.map { device ->
+                    device.address to safeBluetoothName(device)
+                }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val activeBtAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { audio.activeBluetoothDevice?.address }.getOrNull()
+        } else {
+            null
+        }
+        val options = CallAudioRouting.fromLegacyMask(
+            route = audio.route,
+            supportedMask = audio.supportedRouteMask,
+            bluetoothDevices = btDevices,
+            activeBluetoothAddress = activeBtAddress,
+        )
+        val active = options.firstOrNull { it.active } ?: CallAudioEndpointOption(
+            id = CallAudioRouting.ID_EARPIECE,
+            label = CallAudioRouting.defaultLabel(CallAudioRouting.routeTypeFromLegacyRoute(audio.route)),
+            type = CallAudioRouting.routeTypeFromLegacyRoute(audio.route),
+            active = true,
+        )
+        return Triple(options, active, audio.isMuted)
+    }
+
+    private fun safeBluetoothName(device: BluetoothDevice): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return CallAudioRouting.defaultLabel(CallAudioRouteType.BLUETOOTH)
+        }
+        return runCatching { device.name }.getOrNull()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: CallAudioRouting.defaultLabel(CallAudioRouteType.BLUETOOTH)
+    }
+
+    private fun buildLive(
+        tracked: Tracked,
+        activeAudio: CallAudioEndpointOption?,
+        muted: Boolean,
+    ): LiveCall {
         val details = tracked.call.details
         // The handle can come back empty or reformatted once the call connects; the
         // last real number stands in for it.
         val number = numberOf(details).ifBlank { tracked.knownNumber }
             .also { tracked.knownNumber = it }
-        val audio = callAudioState
         val state = stateOf(tracked.call)
         val over = state == Call.STATE_DISCONNECTED
+        val routeType = activeAudio?.type ?: CallAudioRouteType.EARPIECE
+        val routeLabel = activeAudio?.label ?: CallAudioRouting.defaultLabel(routeType)
+        val canHold = state == Call.STATE_HOLDING ||
+            (state == Call.STATE_ACTIVE &&
+                (details.can(Call.Details.CAPABILITY_HOLD) || details.can(Call.Details.CAPABILITY_SUPPORT_HOLD)))
         return LiveCall(
             id = tracked.id,
             number = number,
             name = resolveName(tracked, number, details),
             state = state,
-            muted = audio?.isMuted == true,
-            speaker = audio?.route == CallAudioState.ROUTE_SPEAKER,
+            muted = muted,
+            speaker = routeType == CallAudioRouteType.SPEAKER,
             connectTime = if (state == Call.STATE_ACTIVE) details.connectTimeMillis else 0L,
             incoming = tracked.incoming,
             endCode = if (over) details.disconnectCause?.code ?: DisconnectCause.UNKNOWN else -1,
             talkSeconds = if (over) talkSeconds(details) else 0,
+            audioRoute = routeType,
+            audioRouteLabel = routeLabel,
+            canHold = canHold,
         )
     }
 
@@ -307,7 +474,7 @@ class TrinityInCallService : InCallService() {
             } else {
                 startForeground(CallNotifier.ID, notification)
             }
-        }.onFailure { android.util.Log.w("TrinityCall", "foreground call failed", it) }
+        }.onFailure { Log.w(TAG, "foreground call failed", it) }
     }
 
     private fun leaveForeground() {
@@ -330,7 +497,52 @@ class TrinityInCallService : InCallService() {
 
     private fun primaryCall(): Call? = primaryTracked()?.call
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun requestEndpointByIdApi34(optionId: String): Boolean {
+        val target = availableEndpoints
+            .mapNotNull { it as? CallEndpoint }
+            .firstOrNull { it.identifier.toString() == optionId }
+            ?: return false
+        requestCallEndpointChange(
+            target,
+            mainExecutor,
+            object : OutcomeReceiver<Void, CallEndpointException> {
+                override fun onResult(result: Void?) = Unit
+                override fun onError(error: CallEndpointException) {
+                    Log.w(TAG, "audio endpoint switch failed: ${error.message}")
+                }
+            },
+        )
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyRouteLegacy(optionId: String) {
+        when {
+            optionId == CallAudioRouting.ID_SPEAKER -> setAudioRoute(CallAudioState.ROUTE_SPEAKER)
+            optionId == CallAudioRouting.ID_EARPIECE -> setAudioRoute(CallAudioState.ROUTE_EARPIECE)
+            optionId == CallAudioRouting.ID_WIRED_HEADSET -> setAudioRoute(CallAudioState.ROUTE_WIRED_HEADSET)
+            optionId == CallAudioRouting.ID_BLUETOOTH_DEFAULT -> setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
+            optionId.startsWith(CallAudioRouting.ID_BLUETOOTH_PREFIX) -> {
+                val address = optionId.removePrefix(CallAudioRouting.ID_BLUETOOTH_PREFIX)
+                val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching {
+                        callAudioState?.supportedBluetoothDevices?.firstOrNull { it.address == address }
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                if (device != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    requestBluetoothAudio(device)
+                } else {
+                    setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
+                }
+            }
+        }
+    }
+
     companion object {
+        private const val TAG = "TrinityCall"
         private var running: TrinityInCallService? = null
 
         fun answer() {
@@ -359,6 +571,15 @@ class TrinityInCallService : InCallService() {
         fun hangUp(id: Long) {
             runCatching { running?.calls?.get(id)?.call?.disconnect() }
         }
+
+        /** Place the primary call on hold or resume it. */
+        fun hold(on: Boolean) {
+            val target = running?.primaryCall() ?: return
+            runCatching { if (on) target.hold() else target.unhold() }
+        }
+
+        /** Toggle hold state on the primary call. */
+        fun toggleHold() = hold(CallUi.live?.holding != true)
 
         /** Make the held call active and put the active one on hold. */
         fun swap() {
@@ -409,7 +630,7 @@ class TrinityInCallService : InCallService() {
             val telecom = service.getSystemService(TelecomManager::class.java) ?: return
             runCatching {
                 telecom.placeCall(Uri.fromParts("tel", dialled, null), Bundle())
-            }.onFailure { android.util.Log.w("TrinityCall", "could not place second call", it) }
+            }.onFailure { Log.w(TAG, "could not place second call", it) }
         }
 
         fun mute(on: Boolean) {
@@ -421,9 +642,32 @@ class TrinityInCallService : InCallService() {
 
         fun toggleSpeaker() = speaker(CallUi.live?.speaker != true)
 
+        /** Switch directly to a specific endpoint returned in [CallUi.audioEndpoints]. */
+        fun selectAudioRoute(optionId: String) {
+            val service = running ?: return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    service.requestEndpointByIdApi34(optionId)
+                ) {
+                    return
+                }
+                service.applyRouteLegacy(optionId)
+            }
+        }
+
         fun speaker(on: Boolean) {
-            val route = if (on) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE
-            runCatching { running?.setAudioRoute(route) }
+            val service = running ?: return
+            runCatching {
+                val target = CallAudioRouting.speakerToggleTarget(CallUi.audioEndpoints, on)
+                if (target != null) {
+                    selectAudioRoute(target.id)
+                    return
+                }
+                @Suppress("DEPRECATION")
+                val route = if (on) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE
+                @Suppress("DEPRECATION")
+                service.setAudioRoute(route)
+            }
         }
 
         /** Pressing a key sends a tone on the primary call; it stops on its own. */

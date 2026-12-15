@@ -1,9 +1,7 @@
 package com.sarim.trinity.ui.screens
-import com.sarim.trinity.ui.components.glassBlock
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Backspace
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Phone
@@ -32,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,18 +39,21 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.collectAsState
 import com.sarim.trinity.data.BlockMatcher
 import com.sarim.trinity.data.CallEntry
-import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.components.Hairline
 import com.sarim.trinity.ui.components.MonoLabel
+import com.sarim.trinity.ui.components.glassBlock
 import com.sarim.trinity.ui.formatNumber
 import com.sarim.trinity.ui.relativeStamp
 import com.sarim.trinity.ui.theme.Palette
@@ -67,6 +67,8 @@ private val keyRows = listOf(
 
 /** Height of one key row. Never below 64 dp, so a key is always a legal target. */
 private val keyRowHeight = 74.dp
+
+private fun accent(index: Int) = Palette.Accents[index % Palette.Accents.size]
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -90,29 +92,37 @@ fun DialpadScreen(
     val blocked = BlockMatcher.match(null, number, null, rules)
     val emergency = BlockMatcher.isEmergency(number)
 
-    val known = if (digits.length >= 5) {
-        state.contacts.firstOrNull { BlockMatcher.sameNumber(it.number, digits) }
-    } else null
-    // Both suggestion lists scan the whole call log and address book, so they are
-    // computed once per change of input rather than on every recomposition.
+    val known = remember(digits, state.contacts) {
+        if (digits.length >= 5) {
+            state.contacts.firstOrNull { person ->
+                person.allNumbers.any { BlockMatcher.sameNumber(it.number, digits) }
+            }
+        } else {
+            null
+        }
+    }
+
     val recentMatches = remember(digits, state.calls) {
         if (digits.isEmpty()) {
             emptyList()
         } else {
-            state.calls
-                .filter { it.number.filter { c -> c.isDigit() }.contains(digits) }
+            val seenNumbers = HashSet<String>()
+            T9.filterCalls(digits, state.calls)
+                .filter { (entry, _) ->
+                    val key = entry.number.filter { it.isDigit() }.ifEmpty { entry.number }
+                    seenNumbers.add(key)
+                }
                 .take(4)
         }
     }
+
     val contactMatches = remember(digits, state.contacts, known) {
         if (digits.isEmpty()) {
             emptyList()
         } else {
-            state.contacts
-                .filter { person ->
-                    person.number.filter { it.isDigit() }.contains(digits) && person.name != known?.name
-                }
-                .take(3)
+            T9.filterContacts(digits, state.contacts)
+                .filter { (person, _) -> person.id != known?.id }
+                .take(6)
         }
     }
 
@@ -133,7 +143,7 @@ fun DialpadScreen(
             Box(
                 Modifier
                     .size(34.dp)
-                    .glassBlock(Palette.Accents[0], 17.dp, 1.2f)
+                    .glassBlock(accent(0), 17.dp, 1.2f)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -176,31 +186,40 @@ fun DialpadScreen(
             }
         }
 
-        // Everything between the field and the fixed keypad. Suggestions scroll here;
-        // when there is nothing to suggest the space simply stays quiet.
+        // Everything between the field and the fixed keypad. T9 and digit suggestions
+        // scroll here; when there is nothing to suggest the space simply stays quiet.
         Column(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            if (recentMatches.isNotEmpty()) {
-                SectionLabel("RECENT CALLS")
-                recentMatches.forEach { entry ->
+            if (contactMatches.isNotEmpty()) {
+                SectionLabel("CONTACTS · T9")
+                contactMatches.forEach { (person, match) ->
                     SuggestionRow(
-                        title = entry.name ?: formatNumber(entry.number),
-                        detail = if (entry.missed) "MISSED · ${relativeStamp(entry.date)}"
-                        else "${entry.kind} · ${relativeStamp(entry.date)}",
-                    ) { state.typeDigits(entry.number) }
+                        title = highlightIndices(person.name, match.nameMatchIndices),
+                        detail = formatNumber(person.number),
+                        onFill = { state.typeDigits(person.number) },
+                        onCall = { state.call(person.number, person.name) },
+                    )
                 }
             }
-            if (contactMatches.isNotEmpty()) {
-                SectionLabel("CONTACTS")
-                contactMatches.forEach { person ->
+            if (recentMatches.isNotEmpty()) {
+                SectionLabel("RECENT CALLS")
+                recentMatches.forEach { (entry, match) ->
+                    val label = entry.name?.let { highlightIndices(it, match.nameMatchIndices) }
+                        ?: AnnotatedString(formatNumber(entry.number))
                     SuggestionRow(
-                        title = person.name,
-                        detail = formatNumber(person.number),
-                    ) { state.typeDigits(person.number) }
+                        title = label,
+                        detail = if (entry.missed) {
+                            "MISSED · ${relativeStamp(entry.date)}"
+                        } else {
+                            "${entry.kind} · ${relativeStamp(entry.date)}"
+                        },
+                        onFill = { state.typeDigits(entry.number) },
+                        onCall = { state.call(entry.number, entry.name) },
+                    )
                 }
             }
             if (lastPasted != null) {
@@ -241,7 +260,7 @@ fun DialpadScreen(
                     MonoLabel(
                         when {
                             emergency -> "EMERGENCY · RULES DO NOT APPLY"
-                            number.isEmpty() -> "TYPE OR PASTE A NUMBER"
+                            number.isEmpty() -> "TYPE DIGITS OR SPELL A NAME (T9)"
                             else -> "DIALLING"
                         },
                         size = 8,
@@ -313,7 +332,7 @@ fun DialpadScreen(
                                 .fillMaxSize()
                                 .padding(2.dp)
                                 .glassBlock(
-                                    Palette.Accents[(digit[0].code) % Palette.Accents.size],
+                                    accent(digit[0].code),
                                     18.dp,
                                     0.8f,
                                 )
@@ -341,8 +360,6 @@ fun DialpadScreen(
 
         val canCall = number.isNotBlank()
         Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 16.dp)) {
-            // Nothing here grows or shrinks while typing: a strip used to appear at the
-            // fifth digit and lift the keypad out from under the thumb.
             // Dual-SIM: pick the line before dialling. Hidden entirely on one SIM.
             if (state.simCards.size >= 2) {
                 val chosen = state.selectedSubscription ?: state.defaultSubscription
@@ -431,6 +448,22 @@ fun DialpadScreen(
 }
 
 @Composable
+private fun highlightIndices(text: String, indices: Set<Int>): AnnotatedString {
+    if (indices.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        text.forEachIndexed { idx, ch ->
+            if (idx in indices) {
+                withStyle(SpanStyle(background = Palette.Ink, color = Palette.Paper)) {
+                    append(ch)
+                }
+            } else {
+                append(ch)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionLabel(text: String) {
     Row(
         Modifier
@@ -454,26 +487,46 @@ private fun Notice(text: String) {
 }
 
 @Composable
-private fun SuggestionRow(title: String, detail: String, onClick: () -> Unit) {
+private fun SuggestionRow(
+    title: AnnotatedString,
+    detail: String,
+    onFill: () -> Unit,
+    onCall: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clickable { onClick() }
-            .padding(horizontal = 24.dp),
+            .height(48.dp)
+            .clickable { onFill() }
+            .padding(start = 24.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Palette.Ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Spacer(Modifier.width(10.dp))
-        MonoLabel(detail, color = Palette.Faint, size = 8)
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MonoLabel(detail, color = Palette.Faint, size = 8)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .size(34.dp)
+                .glassBlock(accent(0), 17.dp, 0.9f)
+                .clickable(onClickLabel = "Call") { onCall() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Phone,
+                contentDescription = "Call",
+                tint = Palette.Ink,
+                modifier = Modifier.size(15.dp),
+            )
+        }
     }
 }
 
@@ -487,7 +540,7 @@ private fun OutlinedAction(
     Row(
         modifier
             .height(40.dp)
-            .glassBlock(Palette.Accents[2], 20.dp, 1.2f)
+            .glassBlock(accent(2), 20.dp, 1.2f)
             .clickable { onClick() },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

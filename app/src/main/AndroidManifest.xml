@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <!-- Optional on API 31-33 for showing connected Bluetooth audio device names during calls. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Binding the system call-screening service requires this permission. -->
     <!-- The contact screen reports whether the phone's contacts are syncing. -->
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />

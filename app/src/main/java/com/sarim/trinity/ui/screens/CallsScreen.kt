@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import com.sarim.trinity.R
 import com.sarim.trinity.data.CallEntry
 import com.sarim.trinity.data.ContactChannels
+import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.components.Avatar
 import com.sarim.trinity.ui.components.Hairline
@@ -125,7 +126,8 @@ fun CallsScreen(
                     needle.isEmpty() ||
                         entry.displayName.contains(needle, ignoreCase = true) ||
                         (needleDigits.isNotEmpty() &&
-                            entry.number.filter { it.isDigit() }.contains(needleDigits))
+                            entry.number.filter { it.isDigit() }.contains(needleDigits)) ||
+                        (T9.isT9NameQuery(needle) && T9.matchName(needle, entry.displayName) != null)
                 },
         )
     }
@@ -149,7 +151,7 @@ fun CallsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
                 .height(46.dp)
-                .glassBlock(Palette.Accents[2], 23.dp)
+                .glassBlock(Palette.Accents[2 % Palette.Accents.size], 23.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -167,7 +169,7 @@ fun CallsScreen(
                 cursorBrush = SolidColor(Palette.Ink),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) MonoLabel("name or number", size = 9, color = Palette.Faint)
+                    if (query.isEmpty()) MonoLabel("name, number or T9", size = 9, color = Palette.Faint)
                     inner()
                 },
             )

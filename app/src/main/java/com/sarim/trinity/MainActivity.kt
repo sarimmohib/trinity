@@ -143,7 +143,11 @@ class MainActivity : ComponentActivity() {
         }
         val action = intent.action
         if (action != Intent.ACTION_DIAL && action != Intent.ACTION_VIEW && action != Intent.ACTION_CALL) return
-        val uri = intent.data ?: return
+        val uri = intent.data
+        if (uri == null) {
+            if (action == Intent.ACTION_DIAL) dialRequests.value = ""
+            return
+        }
         val digits = uri.schemeSpecificPart?.takeIf { it.isNotBlank() } ?: return
         dialRequests.value = digits
     }
@@ -218,11 +222,9 @@ private fun TrinityApp(
 
     LaunchedEffect(Unit) {
         dialRequests.collect { number ->
-            if (!number.isNullOrBlank()) {
-                // Clear before acting: a StateFlow drops an equal value, so handing
-                // over the same tel: link twice would otherwise never re-emit.
+            if (number != null) {
                 dialRequests.value = null
-                state.typeDigits(number)
+                if (number.isNotBlank()) state.typeDigits(number)
                 go(Route.Dialpad)
             }
         }
@@ -244,8 +246,6 @@ private fun TrinityApp(
     LaunchedEffect(Unit) {
         threadRequests.collect { request ->
             if (request != null) {
-                // Same reason as dialRequests: clear first so tapping the same
-                // conversation's notification twice still re-opens it.
                 threadRequests.value = null
                 state.refresh()
                 go(Route.Thread(state.conversationFor(request.first, request.second)))
