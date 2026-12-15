@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -334,7 +334,7 @@ fun V3BottomBar(selected: Int, unread: Int, onSelect: (Int) -> Unit) {
                 Triple("Recents", Icons.Outlined.Schedule, 1),
                 Triple("Contacts", Icons.Outlined.PeopleOutline, 2),
                 Triple("Messages", Icons.AutoMirrored.Outlined.Chat, 3),
-                Triple("Settings", Icons.Outlined.Settings, 4),
+                Triple("Shield", Icons.Outlined.Shield, 4),
             )
             tabs.forEach { (label, icon, index) ->
                 val active = selected == index
