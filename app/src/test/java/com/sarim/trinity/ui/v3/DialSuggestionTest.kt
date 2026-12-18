@@ -1,6 +1,7 @@
 package com.sarim.trinity.ui.v3
 
 import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.PhoneEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,7 +40,10 @@ class DialSuggestionTest {
 
         assertEquals(setOf(1L, 2L, 3L, 4L, 5L, 6L, 7L), matches.map { it.first.id }.toSet())
         assertEquals(7, matches.size)
-        assertTrue(dialContactSuggestions("+499", people).map { it.first.id }.toSet() == matches.map { it.first.id }.toSet())
+        assertEquals(
+            matches.map { it.first.id }.toSet(),
+            dialContactSuggestions("+499", people).map { it.first.id }.toSet(),
+        )
     }
 
     @Test
@@ -50,5 +54,45 @@ class DialSuggestionTest {
 
         assertTrue(dialContactSuggestions("*499#", people).isEmpty())
         assertTrue(dialContactSuggestions("*747#", people).isEmpty())
+    }
+
+    @Test
+    fun suggestionNumber_usesMatchingStoredNumberInsteadOfPrimary() {
+        val person = Person(
+            id = 1L,
+            name = "House",
+            number = "03000000449",
+            numbers = listOf(
+                PhoneEntry("03000000449", "HOME"),
+                PhoneEntry("03000000499", "WORK"),
+            ),
+        )
+
+        // The name does not encode 499; the second stored number does.
+        assertTrue(dialContactSuggestions("499", listOf(person)).isNotEmpty())
+        assertEquals("03000000499", dialSuggestionNumber("499", person))
+    }
+
+    @Test
+    fun suggestionNumber_keepsPrimaryWhenOnlyTheNameMatches() {
+        val person = Person(id = 2L, name = "Gwyn", number = "03001112222")
+
+        assertTrue(dialContactSuggestions("499", listOf(person)).isNotEmpty())
+        assertEquals("03001112222", dialSuggestionNumber("499", person))
+    }
+
+    @Test
+    fun suggestionNumber_prefersPrimaryWhenNumbersScoreEqually() {
+        val person = Person(
+            id = 3L,
+            name = "House",
+            number = "03004990000",
+            numbers = listOf(
+                PhoneEntry("03009994900"),
+                PhoneEntry("03004990000"),
+            ),
+        )
+
+        assertEquals("03004990000", dialSuggestionNumber("499", person))
     }
 }

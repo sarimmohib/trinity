@@ -74,10 +74,11 @@ private val dialKeys = listOf(
 )
 
 /**
- * The Dialer tab. T9 matches are shown as suggestions, but they never replace
- * what was typed: CALL uses the field's exact contents, and only tapping a
- * suggestion calls that contact. USSD/MMI service codes (*747#, *#06#, ...)
- * therefore reach the call path as entered.
+ * The Dialer tab. T9 matches are offered as optional suggestions, but they
+ * never replace what was typed: CALL uses the field's exact contents, and only
+ * an explicit tap on a suggestion calls a contact. If a contact matched on one
+ * of its numbers, the suggestion shows and calls that number. USSD/MMI service
+ * codes (*747#, *#06#, ...) therefore reach the call path as entered.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,10 +107,11 @@ fun V3DialerScreen(
     val rules by state.blockStore.rules.collectAsState()
     val blocked = BlockMatcher.match(null, number, null, rules)
 
-    // T9 suggestions are display-only and never feed CALL. Contact rows are
+    // T9 suggestions are optional actions and never feed CALL. Contact rows are
     // deliberately not capped so every match for the typed digits is shown;
     // a long list scrolls inside the suggestion area. Service-code input is
-    // not T9-searched at all.
+    // not T9-searched at all. Tapping a row uses the number that matched, not
+    // necessarily the contact's primary number.
     val suggestionQuery = dialSuggestionQuery(number)
     val contactMatches = remember(number, state.contacts) {
         dialContactSuggestions(number, state.contacts)
@@ -160,7 +162,7 @@ fun V3DialerScreen(
     val fieldHint = when {
         number.isEmpty() -> "DIAL A NUMBER OR CODE"
         number.any { it == '*' || it == '#' } -> "SERVICE CODE"
-        showMatches -> "TAP A SUGGESTION TO CALL"
+        showMatches -> "CALL DIALS AS TYPED"
         else -> ""
     }
 
@@ -217,17 +219,21 @@ fun V3DialerScreen(
                     verticalArrangement = Arrangement.Bottom,
                 ) {
                     if (showMatches) {
-                        MatchCard(title = "SUGGESTIONS") {
+                        MatchCard(title = "SUGGESTIONS · OPTIONAL") {
                             if (contactMatches.isNotEmpty()) {
                                 contactMatches.forEachIndexed { index, (person, _) ->
+                                    // A suggestion acts only when tapped, and acts
+                                    // on the number that actually matched the typed
+                                    // digits rather than assuming the primary one.
+                                    val suggestionNumber = dialSuggestionNumber(number, person)
                                     DialContactRow(
                                         initials = person.initials,
                                         photoUri = person.photoUri,
                                         title = person.name,
-                                        detail = formatNumber(person.number),
+                                        detail = formatNumber(suggestionNumber),
                                         starred = person.starred,
-                                        onCall = { state.call(person.number, person.name) },
-                                        onMessage = { onNewMessage(person.number) },
+                                        onCall = { state.call(suggestionNumber, person.name) },
+                                        onMessage = { onNewMessage(suggestionNumber) },
                                     )
                                     if (index != contactMatches.lastIndex) RowRule()
                                 }
@@ -510,6 +516,8 @@ fun V3DialerScreen(
                 )
                 .clip(buttonShape)
                 .background(if (canCall) V3.Green else V3.Line)
+                // CALL dials the typed field only. Suggestions above are separate,
+                // explicit actions and must never be resolved into this path.
                 .clickable(enabled = canCall) {
                     if (canCall) state.call(number, null)
                 },
@@ -707,4 +715,25 @@ internal fun dialSuggestionQuery(number: String): String? {
 internal fun dialContactSuggestions(number: String, contacts: List<Person>): List<Pair<Person, T9Match>> {
     val query = dialSuggestionQuery(number) ?: return emptyList()
     return T9.filterContacts(query, contacts)
+}
+
+/**
+ * Picks the number a dialer suggestion should show and dial. When the typed
+ * digits match a stored number, the best matching number wins, so tapping a row
+ * calls the number the user is looking at. Otherwise the contact's primary
+ * number is used. This is only for the suggestion's explicit action — CALL
+ * still dials the field itself and never consults this.
+ */
+internal fun dialSuggestionNumber(query: String, person: Person): String {
+    val primary = person.number
+    var best = primary
+    var bestScore = T9.matchNumber(query, primary)
+    for (entry in person.allNumbers) {
+        val score = T9.matchNumber(query, entry.number)
+        if (score > bestScore) {
+            bestScore = score
+            best = entry.number
+        }
+    }
+    return best
 }
