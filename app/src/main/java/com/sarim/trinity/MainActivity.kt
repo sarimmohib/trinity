@@ -360,6 +360,7 @@ private fun TrinityApp(
                     0 -> V3DialerScreen(
                         state = state,
                         onNewContact = { go(Route.NewContact(it)) },
+                        onNewMessage = { go(Route.NewMessage(to = it)) },
                     )
                     1 -> CallsScreen(
                         state = state,
@@ -457,6 +458,7 @@ private fun TrinityApp(
                 Route.Dialpad -> V3DialerScreen(
                     state = state,
                     onNewContact = { go(Route.NewContact(it)) },
+                    onNewMessage = { go(Route.NewMessage(to = it)) },
                 )
 
                 is Route.NewContact -> NewContactScreen(

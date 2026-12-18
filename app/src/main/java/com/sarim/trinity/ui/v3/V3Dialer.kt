@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Backspace
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Phone
@@ -55,6 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarim.trinity.data.BlockMatcher
+import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.T9
+import com.sarim.trinity.data.T9Match
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.formatNumber
 import kotlinx.coroutines.delay
@@ -68,15 +74,17 @@ private val dialKeys = listOf(
 )
 
 /**
- * The Dialer tab. Keys edit the number directly; there is no contact-name or
- * number lookup that can replace what was typed, so USSD/MMI service codes
- * (*747#, *#06#, ...) reach the call button exactly as entered.
+ * The Dialer tab. T9 matches are shown as suggestions, but they never replace
+ * what was typed: CALL uses the field's exact contents, and only tapping a
+ * suggestion calls that contact. USSD/MMI service codes (*747#, *#06#, ...)
+ * therefore reach the call path as entered.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun V3DialerScreen(
     state: TrinityState,
     onNewContact: (String) -> Unit,
+    onNewMessage: (String) -> Unit,
 ) {
     LaunchedEffect(Unit) { state.refreshIfStale() }
     val number = state.dialpadNumber
@@ -97,6 +105,28 @@ fun V3DialerScreen(
     val digitSlotPx = with(density) { digitSlot.toPx() }
     val rules by state.blockStore.rules.collectAsState()
     val blocked = BlockMatcher.match(null, number, null, rules)
+
+    // T9 suggestions are display-only and never feed CALL. Contact rows are
+    // deliberately not capped so every match for the typed digits is shown;
+    // a long list scrolls inside the suggestion area. Service-code input is
+    // not T9-searched at all.
+    val suggestionQuery = dialSuggestionQuery(number)
+    val contactMatches = remember(number, state.contacts) {
+        dialContactSuggestions(number, state.contacts)
+    }
+    val recentMatches = remember(suggestionQuery, state.calls) {
+        if (suggestionQuery == null) emptyList()
+        else {
+            val seen = HashSet<String>()
+            T9.filterCalls(suggestionQuery, state.calls)
+                .filter { (entry, _) ->
+                    val key = entry.number.filter { it.isDigit() }.ifEmpty { entry.number }
+                    seen.add(key)
+                }
+                .take(3)
+        }
+    }
+    val showMatches = contactMatches.isNotEmpty() || recentMatches.isNotEmpty()
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     var copied by remember { mutableStateOf(false) }
@@ -124,13 +154,13 @@ fun V3DialerScreen(
         if (target != numberScroll.value) numberScroll.scrollTo(target)
     }
 
-    // CALL always uses the field's exact contents. Do not resolve contacts or
-    // recent calls here: that used to turn a typed code such as *747# into a
-    // matched contact's ordinary number.
+    // CALL always uses the field's exact contents. Suggestion rows are separate
+    // clickable targets; nothing resolves or replaces the typed number.
     val canCall = number.isNotBlank()
     val fieldHint = when {
         number.isEmpty() -> "DIAL A NUMBER OR CODE"
         number.any { it == '*' || it == '#' } -> "SERVICE CODE"
+        showMatches -> "TAP A SUGGESTION TO CALL"
         else -> ""
     }
 
@@ -168,8 +198,9 @@ fun V3DialerScreen(
             )
         }
 
-        // Notices sit above the number field. With T9 gone this area stays empty
-        // during normal dialing, so it can never move or cover the keypad.
+        // Suggestions and notices share the area above the number field. The
+        // field and keypad stay fixed; a long suggestion list scrolls here rather
+        // than pushing them off screen.
         Box(
             Modifier
                 .weight(1f)
@@ -177,7 +208,7 @@ fun V3DialerScreen(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
         ) {
             val showBlocked = blocked != null
-            if (showBlocked || copied || !state.canPlaceCalls()) {
+            if (showMatches || showBlocked || copied || !state.canPlaceCalls()) {
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -185,6 +216,38 @@ fun V3DialerScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Bottom,
                 ) {
+                    if (showMatches) {
+                        MatchCard(title = "SUGGESTIONS") {
+                            if (contactMatches.isNotEmpty()) {
+                                contactMatches.forEachIndexed { index, (person, _) ->
+                                    DialContactRow(
+                                        initials = person.initials,
+                                        photoUri = person.photoUri,
+                                        title = person.name,
+                                        detail = formatNumber(person.number),
+                                        starred = person.starred,
+                                        onCall = { state.call(person.number, person.name) },
+                                        onMessage = { onNewMessage(person.number) },
+                                    )
+                                    if (index != contactMatches.lastIndex) RowRule()
+                                }
+                            } else {
+                                recentMatches.forEachIndexed { index, (entry, _) ->
+                                    DialContactRow(
+                                        initials = entry.initials,
+                                        photoUri = null,
+                                        title = entry.displayName,
+                                        detail = formatNumber(entry.number),
+                                        starred = false,
+                                        onCall = { state.call(entry.number, entry.name) },
+                                        onMessage = { onNewMessage(entry.number) },
+                                    )
+                                    if (index != recentMatches.lastIndex) RowRule()
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     if (showBlocked && blocked != null) {
                         Row(
                             Modifier
@@ -517,6 +580,90 @@ private fun androidx.compose.foundation.layout.RowScope.DialKey(digit: String, l
 }
 
 @Composable
+private fun MatchCard(title: String, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(2.5.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape)
+            .background(V3.Surface)
+            .border(1.dp, V3.Line, shape),
+    ) {
+        Mono(
+            title,
+            color = V3.Muted,
+            size = 10,
+            spacing = 1.5f,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
+        )
+        content()
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun DialContactRow(
+    initials: String,
+    photoUri: String?,
+    title: String,
+    detail: String,
+    starred: Boolean,
+    onCall: () -> Unit,
+    onMessage: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Call $title") { onCall() }
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        V3Avatar(initials, photoUri, size = 39)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = V3.Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                detail,
+                color = V3.Muted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (starred) {
+            Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = V3.Muted, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(2.dp))
+        }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onCall() }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Phone, contentDescription = "Call " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
+        }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMessage() }, contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "Message " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun RowRule() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 67.dp, end = 14.dp)
+            .height(1.dp)
+            .background(V3.LineSoft),
+    )
+}
+
+@Composable
 private fun NoticeLine(text: String) {
     Text(
         text,
@@ -543,4 +690,21 @@ internal fun dialBackspace(current: String, cursor: Int): Pair<String, Int> {
     val at = cursor.coerceIn(0, current.length)
     if (at == 0) return current to 0
     return current.removeRange(at - 1, at) to (at - 1)
+}
+
+/**
+ * The query used to look up dialer suggestions, or null when the field holds a
+ * service code or another entry that should not be T9-searched. A leading plus
+ * is allowed so international numbers still surface contacts. This only gates
+ * the suggestion list; CALL always uses the unmodified field contents.
+ */
+internal fun dialSuggestionQuery(number: String): String? {
+    val body = if (number.startsWith("+")) number.substring(1) else number
+    return number.takeIf { body.isNotEmpty() && body.all { ch -> ch in '0'..'9' } }
+}
+
+/** All contact matches for the current dialer input, without a display cap. */
+internal fun dialContactSuggestions(number: String, contacts: List<Person>): List<Pair<Person, T9Match>> {
+    val query = dialSuggestionQuery(number) ?: return emptyList()
+    return T9.filterContacts(query, contacts)
 }
