@@ -492,23 +492,26 @@ private fun MessagesHeader(
             V3Chip(
                 label = "All",
                 selected = filter == MessageFilter.All,
-                horizontalPadding = 18.dp,
+                horizontalPadding = 12.dp,
             ) { onFilter(MessageFilter.All) }
             V3Chip(
                 label = "Unread ($unreadCount)",
                 selected = filter == MessageFilter.Unread,
                 dot = if (unreadCount > 0) Palette.Green else null,
                 dotAfter = true,
+                horizontalPadding = 12.dp,
             ) { onFilter(MessageFilter.Unread) }
             V3Chip(
                 label = "Scheduled ($scheduledCount)",
                 selected = filter == MessageFilter.Scheduled,
                 leading = Icons.Outlined.Schedule,
+                horizontalPadding = 12.dp,
             ) { onFilter(MessageFilter.Scheduled) }
             V3Chip(
                 label = "Quarantined ($quarantinedCount)",
                 selected = false,
                 leading = Icons.Outlined.Shield,
+                horizontalPadding = 12.dp,
             ) { onReview() }
         }
         Spacer(Modifier.height(6.dp))

@@ -309,7 +309,7 @@ fun ContactsScreen(
                                     fontSize = 10.sp,
                                     lineHeight = 11.sp,
                                     fontWeight = if (target != null) FontWeight.Medium else FontWeight.Normal,
-                                    color = if (target != null) V3.Ink else Palette.Line,
+                                    color = if (target != null) V3.Ink else V3.Faint,
                                     modifier = if (target != null) {
                                         Modifier
                                             .clickable(onClickLabel = "Jump to section $letter") {

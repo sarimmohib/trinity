@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.snap
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -112,6 +114,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Draw behind the system bars so IME insets are the single source of truth
+        // for keyboard height on every supported Android version.
+        enableEdgeToEdge()
         MessageNotifier.ensureChannels(this)
         ThemePrefs.load(this)
         uptake(intent)
@@ -297,7 +302,10 @@ private fun TrinityApp(
             .fillMaxSize()
             .background(Palette.Bone)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            // Edge-to-edge windows no longer shrink themselves for the keyboard.
+            // Consume the IME inset so a compose box and its Send row stay above it.
+            .imePadding(),
     ) {
         Box(Modifier.weight(1f)) {
             AnimatedContent(

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,10 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +61,7 @@ import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.formatNumber
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private val dialKeys = listOf(
     listOf("1" to "", "2" to "ABC", "3" to "DEF"),
@@ -79,6 +85,13 @@ fun V3DialerScreen(
 ) {
     LaunchedEffect(Unit) { state.refreshIfStale() }
     val number = state.dialpadNumber
+    // Where the next dial key inserts and what the delete key removes. Tapping
+    // the number places it at that character boundary, so a digit in the middle
+    // can be removed or replaced without retyping everything after it.
+    var cursor by remember { mutableStateOf(number.length) }
+    LaunchedEffect(number) { if (cursor > number.length) cursor = number.length }
+    // Keep digit cells tied to the font scale so adjusted text never overlaps.
+    val digitSlot = with(LocalDensity.current) { 14.sp.toDp() + 5.dp }
     val digits = number.filter { it.isDigit() }
     val rules by state.blockStore.rules.collectAsState()
     val blocked = BlockMatcher.match(null, number, null, rules)
@@ -151,9 +164,22 @@ fun V3DialerScreen(
         else -> digitLetters(digits)
     }
 
-    fun append(text: String) {
-        state.typeDigits(number + text)
+    fun commit(next: String, nextCursor: Int) {
+        state.typeDigits(next)
+        cursor = nextCursor.coerceIn(0, state.dialpadNumber.length)
+    }
+
+    fun fill(next: String) = commit(next, next.length)
+
+    fun insert(text: String) {
+        val (next, at) = dialInsert(state.dialpadNumber, cursor, text)
+        commit(next, at)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun backspace() {
+        val (next, at) = dialBackspace(state.dialpadNumber, cursor)
+        commit(next, at)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -202,7 +228,7 @@ fun V3DialerScreen(
                                         title = person.name,
                                         detail = formatNumber(person.number),
                                         starred = person.starred,
-                                        onFill = { state.typeDigits(person.number) },
+                                        onFill = { fill(person.number) },
                                         onCall = { state.call(person.number, person.name) },
                                         onMessage = { onNewMessage(person.number) },
                                     )
@@ -216,7 +242,7 @@ fun V3DialerScreen(
                                         title = entry.displayName,
                                         detail = formatNumber(entry.number),
                                         starred = false,
-                                        onFill = { state.typeDigits(entry.number) },
+                                        onFill = { fill(entry.number) },
                                         onCall = { state.call(entry.number, entry.name) },
                                         onMessage = { onNewMessage(entry.number) },
                                     )
@@ -278,27 +304,66 @@ fun V3DialerScreen(
                     Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                if (number.isNotEmpty()) {
-                                    clipboard.setText(AnnotatedString(number))
-                                    copied = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                            },
-                        ),
+                        .pointerInput(digitSlot) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    // Snap to the nearest character boundary. The
+                                    // rest of the field maps to the end of the number.
+                                    val slot = digitSlot.toPx()
+                                    cursor = (offset.x / slot).roundToInt()
+                                        .coerceIn(0, state.dialpadNumber.length)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                },
+                                onLongPress = {
+                                    val current = state.dialpadNumber
+                                    if (current.isNotEmpty()) {
+                                        clipboard.setText(AnnotatedString(current))
+                                        copied = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                },
+                            )
+                        },
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(
-                        if (number.isEmpty()) "" else formatNumber(number).withDigitSpace(),
-                        color = V3.Ink,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .clipToBounds(),
+                    ) {
+                        Row(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .height(30.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            number.forEach { ch ->
+                                Box(
+                                    Modifier.width(digitSlot).fillMaxHeight(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        ch.toString(),
+                                        color = V3.Ink,
+                                        fontSize = 25.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (number.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset(x = digitSlot * cursor.coerceIn(0, number.length))
+                                    .width(2.dp)
+                                    .height(26.dp)
+                                    .background(V3.Green),
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         letterHint,
@@ -319,14 +384,14 @@ fun V3DialerScreen(
                     Modifier
                         .size(44.dp)
                         .combinedClickable(
-                            onClick = { if (number.isNotEmpty()) state.typeDigits(number.dropLast(1)) },
-                            onLongClick = { state.typeDigits("") },
+                            onClick = { backspace() },
+                            onLongClick = { commit("", 0) },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Outlined.Backspace,
-                        contentDescription = "Delete digit",
+                        contentDescription = "Delete digit before cursor",
                         tint = if (number.isEmpty()) V3.Faint else V3.Ink,
                         modifier = Modifier.size(21.dp),
                     )
@@ -366,8 +431,8 @@ fun V3DialerScreen(
                         DialKey(
                             digit = digit,
                             letters = letters,
-                            onTap = { append(digit) },
-                            onLong = if (digit == "0") ({ append("+") }) else null,
+                            onTap = { insert(digit) },
+                            onLong = if (digit == "0") ({ insert("+") }) else null,
                         )
                     }
                 }
@@ -618,8 +683,21 @@ private fun digitLetters(digits: String): String {
     return groups.joinToString(" / ")
 }
 
-/** The mockup spaces the typed digits; keep the real number intact for calling. */
-private fun String.withDigitSpace(): String {
-    if (length <= 4) return chunked(1).joinToString(" ")
-    return this
+/**
+ * Inserts dial characters at the caret and returns the new number and caret
+ * position. Anything that is not dialable is ignored, mirroring the state
+ * filter, so a paste-like call cannot leave the caret pointing past the text.
+ */
+internal fun dialInsert(current: String, cursor: Int, text: String): Pair<String, Int> {
+    val safe = text.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+    val at = cursor.coerceIn(0, current.length)
+    if (safe.isEmpty()) return current to at
+    return (current.substring(0, at) + safe + current.substring(at)) to (at + safe.length)
+}
+
+/** Removes the character before the caret. A caret at the start deletes nothing. */
+internal fun dialBackspace(current: String, cursor: Int): Pair<String, Int> {
+    val at = cursor.coerceIn(0, current.length)
+    if (at == 0) return current to 0
+    return current.removeRange(at - 1, at) to (at - 1)
 }
