@@ -2,6 +2,8 @@ package com.sarim.trinity
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,9 +71,11 @@ import com.sarim.trinity.data.CallEntry
 import com.sarim.trinity.data.Conversation
 import com.sarim.trinity.data.Person
 import com.sarim.trinity.data.SmsLinks
+import com.sarim.trinity.ui.BackAction
 import com.sarim.trinity.ui.LocalMotionEnabled
 import com.sarim.trinity.ui.Motion
 import com.sarim.trinity.ui.TrinityState
+import com.sarim.trinity.ui.backAction
 import com.sarim.trinity.ui.components.Hairline
 import com.sarim.trinity.ui.components.MonoLabel
 import com.sarim.trinity.ui.components.glassBlock
@@ -79,7 +83,6 @@ import com.sarim.trinity.ui.screens.BlockingScreen
 import com.sarim.trinity.ui.screens.CallDetailScreen
 import com.sarim.trinity.ui.screens.CallsScreen
 import com.sarim.trinity.ui.screens.ContactsScreen
-import com.sarim.trinity.ui.screens.DialpadScreen
 import com.sarim.trinity.ui.screens.HeldScreen
 import com.sarim.trinity.ui.screens.MessagesScreen
 import com.sarim.trinity.ui.screens.NewContactScreen
@@ -122,7 +125,7 @@ class MainActivity : ComponentActivity() {
         uptake(intent)
         setContent {
             TrinityTheme {
-                TrinityApp(dialRequests, messageRequests, threadRequests, widgetTab)
+                TrinityApp(dialRequests, messageRequests, threadRequests, widgetTab, onExit = { finish() })
             }
         }
     }
@@ -181,6 +184,7 @@ private fun TrinityApp(
     messageRequests: MutableStateFlow<String?>,
     threadRequests: MutableStateFlow<Pair<Long, String>?>,
     widgetTab: MutableStateFlow<Int?>,
+    onExit: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -189,12 +193,14 @@ private fun TrinityApp(
 
     var granted by remember { mutableStateOf(state.hasCorePermissions()) }
     var route by remember { mutableStateOf<Route>(Route.Tab(state.startTab)) }
+    var lastBackPrompt by remember { mutableStateOf(0L) }
 
     // Back mirrors the way in: the stack is pushed on every step inward, so the
     // gesture undoes the last one (Held → Blocking → tab) instead of guessing.
     val backStack = remember { mutableStateListOf<Route>() }
 
     fun go(next: Route) {
+        lastBackPrompt = 0L
         if (next is Route.Tab) {
             backStack.clear()
         } else if (next != route) {
@@ -214,6 +220,7 @@ private fun TrinityApp(
     }
 
     fun goBack() {
+        lastBackPrompt = 0L
         if (backStack.isNotEmpty()) {
             route = backStack.removeAt(backStack.lastIndex)
         } else {
@@ -286,14 +293,32 @@ private fun TrinityApp(
     // Once per launch: show a release found earlier, and look again if it has been a while.
     LaunchedEffect(Unit) { state.startUpdateWatch() }
 
+    // System back never leaves in one press. It first unwinds the navigation
+    // stack, then returns to the chosen start tab, and on that tab it arms a
+    // short-lived "press again" confirmation. Child screens with their own
+    // BackHandler (selection mode, dialogs) still get the gesture first.
+    BackHandler(enabled = true) {
+        val now = SystemClock.elapsedRealtime()
+        when (backAction((route as? Route.Tab)?.index, state.startTab, lastBackPrompt, now)) {
+            BackAction.Nested -> goBack()
+            BackAction.Home -> go(Route.Tab(state.startTab))
+            BackAction.Prompt -> {
+                lastBackPrompt = now
+                Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+            }
+            BackAction.Exit -> {
+                lastBackPrompt = 0L
+                onExit()
+            }
+        }
+    }
+
     if (!granted) {
         PermissionGate(
             onGrant = { launcher.launch(state.requiredPermissions.toTypedArray()) },
         )
         return
     }
-
-    BackHandler(enabled = route !is Route.Tab) { goBack() }
 
     CompositionLocalProvider(LocalMotionEnabled provides state.motionEnabled) {
     Box(Modifier.fillMaxSize()) {
@@ -335,7 +360,6 @@ private fun TrinityApp(
                     0 -> V3DialerScreen(
                         state = state,
                         onNewContact = { go(Route.NewContact(it)) },
-                        onNewMessage = { go(Route.NewMessage(to = it)) },
                     )
                     1 -> CallsScreen(
                         state = state,
@@ -433,7 +457,6 @@ private fun TrinityApp(
                 Route.Dialpad -> V3DialerScreen(
                     state = state,
                     onNewContact = { go(Route.NewContact(it)) },
-                    onNewMessage = { go(Route.NewMessage(to = it)) },
                 )
 
                 is Route.NewContact -> NewContactScreen(

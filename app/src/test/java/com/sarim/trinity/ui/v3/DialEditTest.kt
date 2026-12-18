@@ -39,4 +39,15 @@ class DialEditTest {
         assertEquals("2+345" to 2, dialInsert("2345", 1, "+"))
         assertEquals("23" to 2, dialBackspace("234", 99))
     }
+
+    @Test
+    fun serviceCodeSymbolsAreDialCharacters() {
+        // USSD and MMI codes must survive the keypad filter and caret edits.
+        assertEquals("*747#" to 5, dialInsert("", 0, "*747#"))
+        assertEquals("*#06#" to 5, dialInsert("", 0, "*#06#"))
+        assertEquals("*2244#" to 6, dialInsert("", 0, "*2244#"))
+        assertEquals("*7#47" to 3, dialInsert("*747", 2, "#"))
+        assertEquals("*747#" to 5, dialInsert("*747", 4, "#"))
+        assertEquals("*74#" to 3, dialBackspace("*747#", 4))
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Backspace
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Phone
@@ -47,6 +45,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -56,8 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarim.trinity.data.BlockMatcher
-import com.sarim.trinity.data.Person
-import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.formatNumber
 import kotlinx.coroutines.delay
@@ -71,17 +68,15 @@ private val dialKeys = listOf(
 )
 
 /**
- * The Dialer tab. The suggestion card is only ever composed when there is a
- * real T9 or recent-call match. With no match the scrollable suggestion area is
- * simply empty: it can never sit on top of the field or the keypad, which is the
- * failure that made the previous 3.0 dialer unusable.
+ * The Dialer tab. Keys edit the number directly; there is no contact-name or
+ * number lookup that can replace what was typed, so USSD/MMI service codes
+ * (*747#, *#06#, ...) reach the call button exactly as entered.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun V3DialerScreen(
     state: TrinityState,
     onNewContact: (String) -> Unit,
-    onNewMessage: (String) -> Unit,
 ) {
     LaunchedEffect(Unit) { state.refreshIfStale() }
     val number = state.dialpadNumber
@@ -89,10 +84,17 @@ fun V3DialerScreen(
     // the number places it at that character boundary, so a digit in the middle
     // can be removed or replaced without retyping everything after it.
     var cursor by remember { mutableStateOf(number.length) }
-    LaunchedEffect(number) { if (cursor > number.length) cursor = number.length }
+    // The cursor is clamped synchronously by commit() after every edit. A former
+    // effect keyed on `number` also clamped it after composition; with fast input
+    // it could run against an older number and pull the caret back a character,
+    // which made the next key land in the wrong place.
+    val safeCursor = cursor.coerceIn(0, number.length)
+    val numberScroll = rememberScrollState()
+    var numberViewport by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
     // Keep digit cells tied to the font scale so adjusted text never overlaps.
-    val digitSlot = with(LocalDensity.current) { 14.sp.toDp() + 5.dp }
-    val digits = number.filter { it.isDigit() }
+    val digitSlot = with(density) { 14.sp.toDp() + 5.dp }
+    val digitSlotPx = with(density) { digitSlot.toPx() }
     val rules by state.blockStore.rules.collectAsState()
     val blocked = BlockMatcher.match(null, number, null, rules)
     val clipboard = LocalClipboardManager.current
@@ -105,71 +107,37 @@ fun V3DialerScreen(
         }
     }
 
-    val known = remember(digits, state.contacts) {
-        if (digits.length >= 5) {
-            state.contacts.firstOrNull { person ->
-                person.allNumbers.any { BlockMatcher.sameNumber(it.number, digits) }
-            }
-        } else null
-    }
-    val contactMatches = remember(digits, state.contacts, known) {
-        if (digits.isEmpty()) emptyList()
-        else T9.filterContacts(digits, state.contacts)
-            .filter { (person, _) -> person.id != known?.id }
-            .take(3)
-    }
-    val recentMatches = remember(digits, state.calls) {
-        if (digits.isEmpty()) emptyList()
-        else {
-            val seen = HashSet<String>()
-            T9.filterCalls(digits, state.calls)
-                .filter { (entry, _) ->
-                    val key = entry.number.filter { it.isDigit() }.ifEmpty { entry.number }
-                    seen.add(key)
-                }
-                .take(3)
+    // Keep the caret (and the digits just typed) inside the visible field. The
+    // scroll amount is changed only here; it never touches the caret itself.
+    LaunchedEffect(number.length, safeCursor, numberViewport, digitSlotPx) {
+        if (numberViewport <= 0) return@LaunchedEffect
+        val maxScroll = (digitSlotPx * (number.length + 1) - numberViewport).coerceAtLeast(0f)
+        val caretStart = digitSlotPx * safeCursor
+        val caretEnd = caretStart + with(density) { 2.dp.toPx() }
+        val current = numberScroll.value.toFloat()
+        val wanted = when {
+            caretStart < current -> caretStart
+            caretEnd > current + numberViewport -> caretEnd - numberViewport
+            else -> current
         }
+        val target = wanted.coerceIn(0f, maxScroll).roundToInt()
+        if (target != numberScroll.value) numberScroll.scrollTo(target)
     }
-    val showMatches = digits.isNotEmpty() && (contactMatches.isNotEmpty() || recentMatches.isNotEmpty())
-    // Spelling a name (as the field promises) calls the person it resolves to, the
-    // way the mockup's CALL button shows the matched contact's number. Only a
-    // genuine name match counts: a digit sequence that matched a number, or an
-    // emergency number, must never be redirected to somebody else.
-    val nameContactMatches = remember(digits, contactMatches, known) {
-        if (digits.length >= 3 && known == null && !BlockMatcher.isEmergency(number)) {
-            contactMatches.filter { (_, match) -> !match.matchedNumber && match.nameMatchIndices.isNotEmpty() }.take(2)
-        } else emptyList()
-    }
-    val nameRecentMatches = remember(digits, recentMatches, known, nameContactMatches) {
-        if (digits.length >= 3 && known == null && nameContactMatches.isEmpty() && !BlockMatcher.isEmergency(number)) {
-            recentMatches.filter { (entry, match) ->
-                !match.matchedNumber && match.nameMatchIndices.isNotEmpty() && !entry.name.isNullOrBlank()
-            }.take(2)
-        } else emptyList()
-    }
-    val nameMatchContact = nameContactMatches.firstOrNull()?.first
-    val nameMatchRecent = nameRecentMatches.firstOrNull()?.first
-    val callNumber = known?.number ?: nameMatchContact?.number ?: nameMatchRecent?.number ?: number
-    val callName = known?.name ?: nameMatchContact?.name ?: nameMatchRecent?.name
-    val canCall = callNumber.isNotBlank()
-    val letterHint = when {
-        digits.isEmpty() -> "DIAL A NUMBER OR SPELL A NAME"
-        known != null -> known.name.uppercase()
-        nameContactMatches.isNotEmpty() -> nameContactMatches.joinToString(" / ") { (person, match) ->
-            matchedLetters(person.name, match.nameMatchIndices)
-        }
-        nameRecentMatches.isNotEmpty() -> nameRecentMatches.joinToString(" / ") { (entry, match) ->
-            matchedLetters(entry.name.orEmpty(), match.nameMatchIndices)
-        }
-        else -> digitLetters(digits)
+
+    // CALL always uses the field's exact contents. Do not resolve contacts or
+    // recent calls here: that used to turn a typed code such as *747# into a
+    // matched contact's ordinary number.
+    val canCall = number.isNotBlank()
+    val fieldHint = when {
+        number.isEmpty() -> "DIAL A NUMBER OR CODE"
+        number.any { it == '*' || it == '#' } -> "SERVICE CODE"
+        else -> ""
     }
 
     fun commit(next: String, nextCursor: Int) {
         state.typeDigits(next)
-        cursor = nextCursor.coerceIn(0, state.dialpadNumber.length)
+        cursor = nextCursor.coerceIn(0, next.length)
     }
-
-    fun fill(next: String) = commit(next, next.length)
 
     fun insert(text: String) {
         val (next, at) = dialInsert(state.dialpadNumber, cursor, text)
@@ -200,9 +168,8 @@ fun V3DialerScreen(
             )
         }
 
-        // The middle of the screen belongs to suggestions. The card is bottom
-        // aligned against the number field, exactly where the mockup puts it, and
-        // it is absent (not an empty placeholder) when nothing matches.
+        // Notices sit above the number field. With T9 gone this area stays empty
+        // during normal dialing, so it can never move or cover the keypad.
         Box(
             Modifier
                 .weight(1f)
@@ -210,7 +177,7 @@ fun V3DialerScreen(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
         ) {
             val showBlocked = blocked != null
-            if (showMatches || showBlocked || copied || !state.canPlaceCalls()) {
+            if (showBlocked || copied || !state.canPlaceCalls()) {
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -218,40 +185,6 @@ fun V3DialerScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Bottom,
                 ) {
-                    if (showMatches) {
-                        MatchCard(title = "T9 MATCHES") {
-                            if (contactMatches.isNotEmpty()) {
-                                contactMatches.forEachIndexed { index, (person, _) ->
-                                    DialContactRow(
-                                        initials = person.initials,
-                                        photoUri = person.photoUri,
-                                        title = person.name,
-                                        detail = formatNumber(person.number),
-                                        starred = person.starred,
-                                        onFill = { fill(person.number) },
-                                        onCall = { state.call(person.number, person.name) },
-                                        onMessage = { onNewMessage(person.number) },
-                                    )
-                                    if (index != contactMatches.lastIndex) RowRule()
-                                }
-                            } else {
-                                recentMatches.forEachIndexed { index, (entry, _) ->
-                                    DialContactRow(
-                                        initials = entry.initials,
-                                        photoUri = null,
-                                        title = entry.displayName,
-                                        detail = formatNumber(entry.number),
-                                        starred = false,
-                                        onFill = { fill(entry.number) },
-                                        onCall = { state.call(entry.number, entry.name) },
-                                        onMessage = { onNewMessage(entry.number) },
-                                    )
-                                    if (index != recentMatches.lastIndex) RowRule()
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
                     if (showBlocked && blocked != null) {
                         Row(
                             Modifier
@@ -286,8 +219,8 @@ fun V3DialerScreen(
             }
         }
 
-        // The digits and the fixed keypad never depend on what the suggestion
-        // area is doing.
+        // The digits and the fixed keypad never depend on what the notice area is
+        // showing.
         val fieldShape = RoundedCornerShape(18.dp)
         Column(
             Modifier
@@ -307,10 +240,11 @@ fun V3DialerScreen(
                         .pointerInput(digitSlot) {
                             detectTapGestures(
                                 onTap = { offset ->
-                                    // Snap to the nearest character boundary. The
-                                    // rest of the field maps to the end of the number.
+                                    // Snap to the nearest character boundary. The tap
+                                    // is in viewport coordinates, so include the scrolled
+                                    // offset; the rest of the field maps to the number end.
                                     val slot = digitSlot.toPx()
-                                    cursor = (offset.x / slot).roundToInt()
+                                    cursor = ((numberScroll.value + offset.x) / slot).roundToInt()
                                         .coerceIn(0, state.dialpadNumber.length)
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 },
@@ -326,48 +260,64 @@ fun V3DialerScreen(
                         },
                     verticalArrangement = Arrangement.Center,
                 ) {
+                    // The number scrolls horizontally once it outgrows the field.
+                    // Content includes one extra slot so the caret after the last
+                    // digit can always be scrolled fully into view.
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(30.dp)
-                            .clipToBounds(),
+                            .clipToBounds()
+                            .onSizeChanged { numberViewport = it.width },
                     ) {
-                        Row(
+                        Box(
                             Modifier
-                                .align(Alignment.CenterStart)
-                                .height(30.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .fillMaxSize()
+                                .horizontalScroll(numberScroll),
                         ) {
-                            number.forEach { ch ->
-                                Box(
-                                    Modifier.width(digitSlot).fillMaxHeight(),
-                                    contentAlignment = Alignment.Center,
+                            Box(
+                                Modifier
+                                    .width(digitSlot * (number.length + 1))
+                                    .height(30.dp),
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxHeight()
+                                        .height(30.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        ch.toString(),
-                                        color = V3.Ink,
-                                        fontSize = 25.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
+                                    number.forEach { ch ->
+                                        Box(
+                                            Modifier.width(digitSlot).fillMaxHeight(),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                ch.toString(),
+                                                color = V3.Ink,
+                                                fontSize = 25.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (number.isNotEmpty()) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.CenterStart)
+                                            .offset(x = digitSlot * safeCursor)
+                                            .width(2.dp)
+                                            .height(26.dp)
+                                            .background(V3.Green),
                                     )
                                 }
                             }
                         }
-                        if (number.isNotEmpty()) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.CenterStart)
-                                    .offset(x = digitSlot * cursor.coerceIn(0, number.length))
-                                    .width(2.dp)
-                                    .height(26.dp)
-                                    .background(V3.Green),
-                            )
-                        }
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        letterHint,
-                        color = if (known != null) V3.Green else V3.Muted,
+                        fieldHint,
+                        color = V3.Muted,
                         fontSize = 10.sp,
                         letterSpacing = 0.4.sp,
                         maxLines = 1,
@@ -498,7 +448,7 @@ fun V3DialerScreen(
                 .clip(buttonShape)
                 .background(if (canCall) V3.Green else V3.Line)
                 .clickable(enabled = canCall) {
-                    if (canCall) state.call(callNumber, callName)
+                    if (canCall) state.call(number, null)
                 },
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
@@ -511,7 +461,7 @@ fun V3DialerScreen(
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                if (number.isEmpty()) "CALL" else "CALL · " + formatNumber(callNumber),
+                if (number.isEmpty()) "CALL" else "CALL · " + formatNumber(number),
                 color = if (canCall) Color.White else V3.Faint,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -567,91 +517,6 @@ private fun androidx.compose.foundation.layout.RowScope.DialKey(digit: String, l
 }
 
 @Composable
-private fun MatchCard(title: String, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .shadow(2.5.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
-            .clip(shape)
-            .background(V3.Surface)
-            .border(1.dp, V3.Line, shape),
-    ) {
-        Mono(
-            title,
-            color = V3.Muted,
-            size = 10,
-            spacing = 1.5f,
-            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
-        )
-        content()
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-@Composable
-private fun DialContactRow(
-    initials: String,
-    photoUri: String?,
-    title: String,
-    detail: String,
-    starred: Boolean,
-    onFill: () -> Unit,
-    onCall: () -> Unit,
-    onMessage: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onFill() }
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        V3Avatar(initials, photoUri, size = 39)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                color = V3.Ink,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(1.dp))
-            Text(
-                detail,
-                color = V3.Muted,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (starred) {
-            Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = V3.Muted, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(2.dp))
-        }
-        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onCall() }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Phone, contentDescription = "Call " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
-        }
-        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMessage() }, contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "Message " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
-@Composable
-private fun RowRule() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 67.dp, end = 14.dp)
-            .height(1.dp)
-            .background(V3.LineSoft),
-    )
-}
-
-@Composable
 private fun NoticeLine(text: String) {
     Text(
         text,
@@ -659,28 +524,6 @@ private fun NoticeLine(text: String) {
         fontSize = 11.5.sp,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
     )
-}
-
-/** The letters of a matched name for the typed digits, e.g. J·A·M. */
-private fun matchedLetters(name: String, indices: Set<Int>): String =
-    indices.sorted().mapNotNull { index -> name.getOrNull(index)?.uppercaseChar() }
-        .takeIf { it.isNotEmpty() }?.joinToString("·") ?: name.trim().uppercase()
-
-private fun digitLetters(digits: String): String {
-    val groups = digits.mapNotNull { digit ->
-        when (digit) {
-            '2' -> "ABC"
-            '3' -> "DEF"
-            '4' -> "GHI"
-            '5' -> "JKL"
-            '6' -> "MNO"
-            '7' -> "PQRS"
-            '8' -> "TUV"
-            '9' -> "WXYZ"
-            else -> null
-        }?.chunked(1)?.joinToString("-")
-    }
-    return groups.joinToString(" / ")
 }
 
 /**
