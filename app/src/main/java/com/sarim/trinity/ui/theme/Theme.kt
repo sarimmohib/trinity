@@ -22,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -103,6 +105,14 @@ object Palette {
         private set
     var BlueWash by mutableStateOf(BlueWashPaper)
         private set
+    var Red by mutableStateOf(Color(0xFFDC433B))
+        private set
+    var RedWash by mutableStateOf(Color(0xFFFBE9E6))
+        private set
+    var Amber by mutableStateOf(Color(0xFFC5872F))
+        private set
+    var AmberWash by mutableStateOf(Color(0xFFF8EEDB))
+        private set
 
     /** Rotating container tints, so nothing in Expressive is one flat colour. */
     var Accents by mutableStateOf(listOf(GreenWashPaper, BlueWashPaper))
@@ -126,71 +136,50 @@ object Palette {
         private set
 
     fun apply(scheme: ColorScheme, dark: Boolean) {
-        // One look only now: transparent Expressive.
-        val material = true
+        // The v3 design is a single explicit palette derived from the scheme. The
+        // older Material switch remains for the few shared components that read it,
+        // but the labels keep their tracked mono form now that hairlines are visible.
+        val material = false
         val expressive = true
-        // Guarded writes: each value only changes when the look actually changes,
-        // so composition never chases its own tail.
         if (isMaterial != material) isMaterial = material
         if (isExpressive != expressive) isExpressive = expressive
         if (isDark != dark) isDark = dark
-        val bone = if (material) scheme.background else BonePaper
+        val bone = scheme.background
         if (Bone != bone) Bone = bone
-        val paper = if (material) scheme.surface else PaperPaper
+        val paper = scheme.surface
         if (Paper != paper) Paper = paper
-        val ink = if (material) scheme.onSurface else InkPaper
+        val ink = scheme.onSurface
         if (Ink != ink) Ink = ink
-        val muted = if (material) scheme.onSurfaceVariant else MutedPaper
+        val muted = scheme.onSurfaceVariant
         if (Muted != muted) Muted = muted
-        val faint = if (material) scheme.outline else FaintPaper
+        val faint = scheme.outline
         if (Faint != faint) Faint = faint
-        // Material You has no rules between rows, and dividers under a tonal
-        // surface are exactly the printed feel the other theme is for.
-        val line = if (material) Color.Transparent else LinePaper
+        val line = scheme.outlineVariant
         if (Line != line) Line = line
-        val lineSoft = if (material) Color.Transparent else LineSoftPaper
+        val lineSoft = scheme.outlineVariant.copy(alpha = 0.62f)
         if (LineSoft != lineSoft) LineSoft = lineSoft
-        // Expressive leans on the colour role for chips and avatars; plain Material
-        // You stays on the neutral container.
-        val wash = when {
-            expressive -> scheme.primaryContainer
-            material -> scheme.surfaceContainerHighest
-            else -> WashPaper
-        }
+        val wash = scheme.surfaceVariant
         if (Wash != wash) Wash = wash
-        // A bar you can see a little of the page through.
-        val glass = if (material) {
-            scheme.surface.copy(alpha = if (expressive) 0.82f else 0.92f)
-        } else {
-            PaperPaper
-        }
+        val glass = scheme.surface.copy(alpha = 0.94f)
         if (Glass != glass) Glass = glass
-        val green = if (material) scheme.primary else GreenPaper
-        if (Green != green) Green = green
-        val blue = if (material) scheme.tertiary else BluePaper
-        if (Blue != blue) Blue = blue
-        val greenWash = when {
-            expressive -> scheme.primaryContainer.copy(alpha = 0.55f)
-            material -> scheme.surfaceContainerHigh
-            else -> GreenWashPaper
-        }
+        if (Green != scheme.primary) Green = scheme.primary
+        if (Blue != scheme.tertiary) Blue = scheme.tertiary
+        val greenWash = scheme.primaryContainer
         if (GreenWash != greenWash) GreenWash = greenWash
-        val blueWash = when {
-            expressive -> scheme.tertiaryContainer.copy(alpha = 0.50f)
-            material -> scheme.surfaceContainerHigh
-            else -> BlueWashPaper
-        }
+        val blueWash = scheme.tertiaryContainer
         if (BlueWash != blueWash) BlueWash = blueWash
-        val accents = when {
-            expressive -> listOf(
-                scheme.primaryContainer.copy(alpha = 0.55f),
-                scheme.secondaryContainer.copy(alpha = 0.55f),
-                scheme.tertiaryContainer.copy(alpha = 0.55f),
-                scheme.primary.copy(alpha = 0.20f),
-            )
-            material -> listOf(scheme.surfaceContainerHigh)
-            else -> listOf(GreenWashPaper, BlueWashPaper)
-        }
+        if (Red != scheme.error) Red = scheme.error
+        if (RedWash != scheme.errorContainer) RedWash = scheme.errorContainer
+        val amber = if (dark) Color(0xFFE6B55C) else Color(0xFFC5872F)
+        val amberWash = if (dark) Color(0xFF3A2E1A) else Color(0xFFF8EEDB)
+        if (Amber != amber) Amber = amber
+        if (AmberWash != amberWash) AmberWash = amberWash
+        val accents = listOf(
+            scheme.primaryContainer,
+            scheme.secondaryContainer,
+            scheme.tertiaryContainer,
+            scheme.errorContainer,
+        )
         if (Accents != accents) Accents = accents
     }
 }
@@ -281,49 +270,77 @@ private fun Context.findActivity(): Activity? = generateSequence(this) {
  */
 private fun expressiveScheme(dark: Boolean): ColorScheme = if (dark) {
     darkColorScheme(
-        primary = Color(0xFF8FD5BC),
-        onPrimary = Color(0xFF00382A),
-        primaryContainer = Color(0xFF1B4E3D),
-        onPrimaryContainer = Color(0xFFC4F2DF),
-        secondary = Color(0xFFA9C8EA),
-        onSecondary = Color(0xFF08243C),
-        secondaryContainer = Color(0xFF23405C),
-        onSecondaryContainer = Color(0xFFD3E4FF),
-        tertiary = Color(0xFF8FD1DE),
-        onTertiary = Color(0xFF00363E),
-        tertiaryContainer = Color(0xFF0F4C56),
-        onTertiaryContainer = Color(0xFFACEBF6),
-        background = Color(0xFF0E1412),
-        onBackground = Color(0xFFDDE5E0),
-        surface = Color(0xFF111816),
-        onSurface = Color(0xFFDDE5E0),
-        surfaceVariant = Color(0xFF25302C),
-        onSurfaceVariant = Color(0xFFBEC9C3),
-        outline = Color(0xFF89938D),
-        outlineVariant = Color(0xFF3F4944),
+        primary = Color(0xFF2FD49A),
+        onPrimary = Color(0xFF063726),
+        primaryContainer = Color(0xFF103C2C),
+        onPrimaryContainer = Color(0xFFA8F2D7),
+        secondary = Color(0xFFB4C7BC),
+        onSecondary = Color(0xFF1F3027),
+        secondaryContainer = Color(0xFF2B3D33),
+        onSecondaryContainer = Color(0xFFD0E5D8),
+        tertiary = Color(0xFFA9CBE8),
+        onTertiary = Color(0xFF0F2C42),
+        tertiaryContainer = Color(0xFF243B4F),
+        onTertiaryContainer = Color(0xFFD3E6F6),
+        background = Color(0xFF111311),
+        onBackground = Color(0xFFF0F1EB),
+        surface = Color(0xFF171A17),
+        onSurface = Color(0xFFF0F1EB),
+        surfaceVariant = Color(0xFF242822),
+        onSurfaceVariant = Color(0xFFB5BBB2),
+        outline = Color(0xFF7C847B),
+        outlineVariant = Color(0xFF30362F),
+        error = Color(0xFFFF7A70),
+        onError = Color(0xFF3D0704),
+        errorContainer = Color(0xFF4E1D19),
+        onErrorContainer = Color(0xFFFFDAD5),
+        surfaceDim = Color(0xFF0E100F),
+        surfaceBright = Color(0xFF343833),
+        surfaceContainerLowest = Color(0xFF0B0D0C),
+        surfaceContainerLow = Color(0xFF151815),
+        surfaceContainer = Color(0xFF1A1E1A),
+        surfaceContainerHigh = Color(0xFF222621),
+        surfaceContainerHighest = Color(0xFF2B302A),
+        inverseSurface = Color(0xFFF0F1EA),
+        inverseOnSurface = Color(0xFF2E322D),
+        inversePrimary = Color(0xFF0A6B49),
     )
 } else {
     lightColorScheme(
-        primary = Color(0xFF2E7A61),
+        primary = Color(0xFF12B57E),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFB8E6D6),
-        onPrimaryContainer = Color(0xFF07301F),
-        secondary = Color(0xFF2B5D8C),
+        primaryContainer = Color(0xFFE3F4EC),
+        onPrimaryContainer = Color(0xFF0C3B29),
+        secondary = Color(0xFF5E6F65),
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFFCFE4FF),
-        onSecondaryContainer = Color(0xFF001C36),
-        tertiary = Color(0xFF1F7A8C),
+        secondaryContainer = Color(0xFFE6ECE7),
+        onSecondaryContainer = Color(0xFF1E2B24),
+        tertiary = Color(0xFF4E6F8C),
         onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFBDEAF2),
-        onTertiaryContainer = Color(0xFF00252C),
-        background = Color(0xFFF3F8F5),
-        onBackground = Color(0xFF171D1A),
-        surface = Color(0xFFFAFDFB),
-        onSurface = Color(0xFF171D1A),
-        surfaceVariant = Color(0xFFE0EAE4),
-        onSurfaceVariant = Color(0xFF3F4944),
-        outline = Color(0xFF6F7973),
-        outlineVariant = Color(0xFFBFC9C3),
+        tertiaryContainer = Color(0xFFE4EDF5),
+        onTertiaryContainer = Color(0xFF1B2C3A),
+        background = Color(0xFFF8F7F2),
+        onBackground = Color(0xFF17191B),
+        surface = Color(0xFFFAF9F5),
+        onSurface = Color(0xFF17191B),
+        surfaceVariant = Color(0xFFF0EEE6),
+        onSurfaceVariant = Color(0xFF686D66),
+        outline = Color(0xFF9A9E96),
+        outlineVariant = Color(0xFFE6E3D9),
+        error = Color(0xFFDC433B),
+        onError = Color.White,
+        errorContainer = Color(0xFFFBE9E6),
+        onErrorContainer = Color(0xFF4A1310),
+        surfaceDim = Color(0xFFDEDCD4),
+        surfaceBright = Color(0xFFFDFCF8),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF7F6F0),
+        surfaceContainer = Color(0xFFF4F2EB),
+        surfaceContainerHigh = Color(0xFFEFEDE5),
+        surfaceContainerHighest = Color(0xFFE9E6DD),
+        inverseSurface = Color(0xFF2F312E),
+        inverseOnSurface = Color(0xFFF2F2EC),
+        inversePrimary = Color(0xFF62DCAD),
     )
 }
 
@@ -424,17 +441,25 @@ fun TrinityTheme(
     }
     val scheme = remember(dark) { expressiveScheme(dark) }
     Palette.apply(scheme, dark)
+    val view = LocalView.current
     // The window behind the status bar has to match the page, or a cream band shows
-    // above a dark screen.
+    // above a dark screen. The icons follow the same light/dark choice.
     val window = context.findActivity()?.window
-    LaunchedEffect(Palette.Bone) {
+    LaunchedEffect(Palette.Bone, dark) {
         window?.setBackgroundDrawable(ColorDrawable(Palette.Bone.toArgb()))
+        window?.statusBarColor = Palette.Bone.toArgb()
+        window?.navigationBarColor = Palette.Bone.toArgb()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window?.isNavigationBarContrastEnforced = false
+        }
+        WindowCompat.getInsetsController(window ?: return@LaunchedEffect, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
     MaterialTheme(
         colorScheme = scheme,
-        // Only the paper look uses the tracked mono scale; both Material looks use
-        // the standard one.
-        typography = MaterialType,
+        typography = PaperType,
         content = content,
     )
 }

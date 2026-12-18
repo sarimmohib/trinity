@@ -75,7 +75,7 @@ class InCallActivity : ComponentActivity() {
         }
         setContent {
             TrinityTheme {
-                CallSurface(
+                V3CallSurface(
                     onClose = {
                         CallUi.last = null
                         finish()

@@ -1,6 +1,19 @@
 package com.sarim.trinity.ui.screens
 
 import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,9 +61,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import androidx.compose.runtime.collectAsState
 import com.sarim.trinity.R
+import com.sarim.trinity.data.BlockMatcher
 import com.sarim.trinity.data.CallEntry
+import com.sarim.trinity.data.Person
 import com.sarim.trinity.data.ContactChannels
 import com.sarim.trinity.data.T9
 import com.sarim.trinity.ui.TrinityState
@@ -71,6 +91,14 @@ import com.sarim.trinity.ui.dayLabel
 import com.sarim.trinity.ui.formatNumber
 import com.sarim.trinity.ui.relativeStamp
 import com.sarim.trinity.ui.theme.Palette
+import com.sarim.trinity.ui.v3.V3Avatar
+import com.sarim.trinity.ui.v3.V3Chip
+import com.sarim.trinity.ui.v3.V3Fab
+import com.sarim.trinity.ui.v3.V3Header
+import com.sarim.trinity.ui.v3.V3SearchField
+import com.sarim.trinity.ui.v3.V3SectionLabel
+import com.sarim.trinity.ui.v3.V3
+import androidx.compose.material3.IconButton
 
 /**
  * A run of calls from the same number, collapsed into one row. Never edited once built;
@@ -85,6 +113,8 @@ private data class CallGroup(
 ) {
     val missed: Boolean get() = entry.missed
 }
+
+private enum class CallFilter { All, Missed, SpamBlocked, Outgoing }
 
 @Composable
 fun CallsScreen(
@@ -105,7 +135,14 @@ fun CallsScreen(
     // WhatsApp is offered on every call row only where there is an app to take it.
     val whatsapp = remember { ContactChannels.installed(context) }
     var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(CallFilter.All) }
     var copied by remember { mutableStateOf<String?>(null) }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { query = it }
+    }
     val selection = remember { Selection<CallGroup> { it.entry.id } }
     var confirmBulkDelete by remember { mutableStateOf(false) }
 
@@ -115,11 +152,18 @@ fun CallsScreen(
     val hideMatched = rules.hideMatchedCalls
     // Filtered and collapsed once per call list, rule switch or query — not on every
     // recomposition, which a selection change or the copied note also causes.
-    val groups = remember(state.calls, hideMatched, needle) {
+    val groups = remember(state.calls, hideMatched, needle, filter) {
         val needleDigits = needle.filter { it.isDigit() }
         collapse(
             state.calls
-                .filter { hideMatched || it.rule == null }
+                .filter { entry ->
+                    when (filter) {
+                        CallFilter.SpamBlocked -> entry.rule != null
+                        CallFilter.All -> hideMatched || entry.rule == null
+                        CallFilter.Missed -> (hideMatched || entry.rule == null) && entry.missed
+                        CallFilter.Outgoing -> (hideMatched || entry.rule == null) && entry.outgoing
+                    }
+                }
                 .filter { entry ->
                     // A name query must actually match the name: comparing against an empty
                     // digit string matched every row, so the field looked broken.
@@ -138,54 +182,46 @@ fun CallsScreen(
     androidx.activity.compose.BackHandler(enabled = selection.active) { selection.clear() }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(
-            title = "Calls",
-            meta = "${plural(state.calls.size, "CALL")} · $missedCount MISSED · $blockedCount MATCHED RULES",
-            actionLabel = "BLOCK ${rules.ruleCount}",
-            onAction = onBlocking,
-            onSettings = onSettings,
+        V3Header(title = "Recents")
+
+        V3SearchField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "Search calls, numbers, or T9...",
+            modifier = Modifier.padding(horizontal = 20.dp),
+            trailing = {
+                Icon(
+                    Icons.Outlined.Mic,
+                    contentDescription = "Search calls by voice",
+                    tint = Palette.Muted,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clickable {
+                            runCatching {
+                                speech.launch(
+                                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                        .putExtra(
+                                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                        ),
+                                )
+                            }
+                        },
+                )
+            },
         )
 
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .height(46.dp)
-                .glassBlock(Palette.Accents[2 % Palette.Accents.size], 23.dp)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MonoLabel("SEARCH", size = 8, color = Palette.Faint)
-            Spacer(Modifier.width(12.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = Palette.Ink,
-                ),
-                cursorBrush = SolidColor(Palette.Ink),
-                modifier = Modifier.weight(1f),
-                decorationBox = { inner ->
-                    if (query.isEmpty()) MonoLabel("name, number or T9", size = 9, color = Palette.Faint)
-                    inner()
-                },
-            )
-            if (query.isNotEmpty()) {
-                Spacer(Modifier.width(10.dp))
-                MonoLabel("CLEAR", color = Palette.Ink, size = 8, modifier = Modifier.clickable { query = "" })
-            }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                Icons.Outlined.Search,
-                contentDescription = "Search calls, texts and contacts",
-                tint = Palette.Ink,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable(onClickLabel = "Open unified search") { onSearch() },
-            )
+            V3Chip("All Calls", filter == CallFilter.All, horizontalPadding = 12.dp) { filter = CallFilter.All }
+            V3Chip("Missed", filter == CallFilter.Missed, dot = V3.Red, horizontalPadding = 12.dp) { filter = CallFilter.Missed }
+            V3Chip("Spam / Blocked", filter == CallFilter.SpamBlocked, horizontalPadding = 12.dp) { filter = CallFilter.SpamBlocked }
+            V3Chip("Outgoing", filter == CallFilter.Outgoing, horizontalPadding = 12.dp) { filter = CallFilter.Outgoing }
         }
 
         if (copied != null) {
@@ -201,17 +237,23 @@ fun CallsScreen(
         }
 
         if (groups.isEmpty()) {
-            Column(Modifier.padding(24.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 Text(
-                    if (query.isBlank()) "No call history yet." else "No calls match \"$query\".",
-                    color = Palette.Ink,
+                    when {
+                        query.isNotBlank() -> "No calls match \"$query\"."
+                        filter == CallFilter.Missed -> "No missed calls."
+                        filter == CallFilter.SpamBlocked -> "No blocked calls."
+                        filter == CallFilter.Outgoing -> "No outgoing calls."
+                        else -> "No call history yet."
+                    },
+                    color = V3.Ink,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (query.isBlank()) "Calls show up here, newest first." else "Try a name or part of the number.",
-                    color = Palette.Muted,
+                    if (query.isNotBlank()) "Try a name or part of the number." else "Calls show up here, newest first.",
+                    color = V3.Muted,
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                 )
@@ -243,6 +285,7 @@ fun CallsScreen(
                     val group = items[index]
                     CallRow(
                         group = group,
+                        contacts = state.contacts,
                         selecting = selection.active,
                         selected = selection.contains(group),
                         onClick = {
@@ -277,6 +320,20 @@ fun CallsScreen(
                 actions = buildList {
                     if (picked.size == 1) {
                         add(SelectionAction("Info") { onOpenDetail(picked.first().entry) })
+                        if (whatsapp) {
+                            val entry = picked.first().entry
+                            if (ContactChannels.chatIntent(entry.number) != null) {
+                                add(SelectionAction("WhatsApp") {
+                                    ContactChannels.chatIntent(entry.number)?.let { intent ->
+                                        runCatching {
+                                            context.startActivity(
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    }
+                                })
+                            }
+                        }
                     }
                     add(
                         SelectionAction("Copy") {
@@ -306,32 +363,11 @@ fun CallsScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         } else {
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-                    .height(52.dp)
-                    .glassBlock(
-                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                        26.dp,
-                        3f,
-                    )
-                    .clickable { onOpenDialpad() },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.Outlined.Phone,
-                    contentDescription = null,
-                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(9.dp))
-                MonoLabel(
-                    "DIAL PAD",
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer,
-                    size = 10,
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                V3Fab(
+                    icon = Icons.Outlined.Dialpad,
+                    contentDescription = "Open the dialer",
+                    onClick = onOpenDialpad,
                 )
             }
         }
@@ -356,26 +392,17 @@ fun CallsScreen(
 
 @Composable
 private fun DayHeader(date: Long, calls: Int, numbers: Int) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        MonoLabel(dayLabel(date), color = Palette.Ink, size = 8)
-        MonoLabel(
-            if (numbers == calls) plural(calls, "CALL")
-            else "${plural(calls, "CALL")} · ${plural(numbers, "NUMBER")}",
-            color = Palette.Faint,
-            size = 8,
-        )
-    }
+    V3SectionLabel(
+        dayLabel(date),
+        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun CallRow(
     group: CallGroup,
+    contacts: List<Person>,
     selecting: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -384,106 +411,184 @@ private fun CallRow(
     onWhatsApp: (() -> Unit)?,
 ) {
     val entry = group.entry
-    val tint = Palette.Accents[
-        (entry.initials.hashCode() and 0x7FFFFFFF) % Palette.Accents.size
-    ]
-    // One glass block per call, same as messages.
+    val person = remember(entry.number, contacts) {
+        contacts.firstOrNull { contact ->
+            contact.allNumbers.any { BlockMatcher.sameNumber(it.number, entry.number) }
+        }
+    }
+    val blocked = entry.rule != null
+    val numberLabel = person?.allNumbers
+        ?.firstOrNull { BlockMatcher.sameNumber(it.number, entry.number) }
+        ?.label?.trim()?.lowercase()?.replaceFirstChar { it.uppercase() }
+        .orEmpty()
+    val shape = RoundedCornerShape(20.dp)
+    val line = buildString {
+        append(callStamp(entry.date))
+        if (blocked) {
+            append(" · BLOCKED")
+            entry.rule?.let { append(" · "); append(ruleTag(it)) }
+        } else {
+            append(" · ")
+            append(
+                if (entry.missed) "Missed" else if (entry.outgoing) "Outgoing" else "Incoming",
+            )
+            if (group.count > 1) append(" (${group.count} calls)")
+            if (entry.missed) {
+                if (numberLabel.isNotBlank()) {
+                    append(" · ")
+                    append(numberLabel)
+                }
+            } else if (entry.durationSeconds > 0L) {
+                append(" · ")
+                append("${entry.durationSeconds / 60}m ${entry.durationSeconds % 60}s")
+            }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .height(72.dp)
-            .glassBlock(tint, 22.dp, if (selected) 2.4f else 1f)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .shadow(
+                1.5.dp,
+                shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.06f),
+                spotColor = Color.Black.copy(alpha = 0.10f),
+            )
+            .clip(shape)
+            .background(V3.Surface)
+            .border(
+                if (selected) 1.6.dp else 1.dp,
+                if (selected) V3.Ink else V3.LineSoft,
+                shape,
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .padding(horizontal = 16.dp),
+            .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(entry.initials, filled = entry.missed)
-        Spacer(Modifier.width(14.dp))
+        if (blocked) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(V3.Red),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Shield,
+                    contentDescription = "Blocked",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        } else {
+            V3Avatar(
+                initials = person?.initials ?: entry.initials,
+                photoUri = person?.photoUri,
+                size = 44,
+                background = if (entry.missed) V3.RedWash else V3.SlateWash,
+                contentColor = if (entry.missed) V3.Red else V3.Ink,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     entry.name ?: formatNumber(entry.number),
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (entry.rule != null) Palette.Muted else Palette.Ink,
+                    color = if (entry.missed || blocked) V3.Red else V3.Ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (entry.rule != null) {
-                    Spacer(Modifier.width(7.dp))
-                    MonoLabel("BLOCKED", color = Palette.Ink, size = 7)
-                }
-                entry.simLabel?.let { tag ->
-                    Spacer(Modifier.width(7.dp))
-                    MonoLabel(tag, color = Palette.Faint, size = 7)
-                }
-            }
-            Spacer(Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    when {
-                        entry.missed -> Icons.Outlined.PhoneMissed
-                        entry.outgoing -> Icons.Outlined.CallMade
-                        else -> Icons.Outlined.CallReceived
-                    },
-                    contentDescription = when {
-                        entry.missed -> "Missed call"
-                        entry.outgoing -> "Outgoing call"
-                        else -> "Incoming call"
-                    },
-                    tint = Palette.Faint,
-                    modifier = Modifier.size(11.dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    if (group.count > 1) "${entry.kind} · ${group.count} calls" else entry.detail,
-                    fontSize = 11.sp,
-                    color = Palette.Muted,
-                )
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            MonoLabel(relativeStamp(entry.date), color = Palette.Faint, size = 9)
-            if (selecting) {
-                Spacer(Modifier.height(6.dp))
-                SelectionMark(selected)
-            } else {
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MonoLabel(
-                        "INFO",
-                        color = Palette.Ink,
-                        size = 7,
-                        modifier = Modifier
-                            .border(1.dp, Palette.Line, RoundedCornerShape(3.dp))
-                            .clickable { onDetail() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                if (person?.starred == true) {
+                    Spacer(Modifier.width(5.dp))
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = "Favourite",
+                        tint = Color(0xFFB3A384),
+                        modifier = Modifier.size(14.dp),
                     )
-                    if (onWhatsApp != null) {
-                        // The mark itself, not the letters: a call row should read as
-                        // WhatsApp at a glance.
-                        Box(
-                            Modifier
-                                .border(1.dp, Palette.Line, RoundedCornerShape(3.dp))
-                                .clickable { onWhatsApp() }
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_whatsapp),
-                                contentDescription = "Message on WhatsApp",
-                                tint = Color(0xFF25D366),
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                line,
+                fontSize = 11.5.sp,
+                color = if (blocked) V3.Red else V3.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val tags = buildList {
+                if (blocked) add("Spam detected" to true)
+                entry.simLabel?.takeIf { it.isNotBlank() }?.let { add(it to false) }
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    tags.forEach { (text, danger) ->
+                        if (danger) SmallTag(text) else Text(text, fontSize = 10.sp, color = V3.Muted)
                     }
                 }
             }
         }
+        Spacer(Modifier.width(4.dp))
+        if (selecting) {
+            SelectionMark(selected)
+        } else if (!blocked) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Phone,
+                    contentDescription = "Call",
+                    tint = if (entry.missed) V3.Red else V3.Muted,
+                    modifier = Modifier.size(20.dp),
+                )
+                if (entry.missed) {
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = "Call details",
+                        tint = V3.Muted,
+                        modifier = Modifier.size(19.dp).clickable { onDetail() },
+                    )
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun SmallTag(text: String) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(V3.RedWash)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(text, fontSize = 10.sp, color = V3.Red, maxLines = 1)
+    }
+}
+
+/** "10:14 AM", "Yesterday, 5:45 PM", then "Dec 3, 5:45 PM" — a time is always shown. */
+private fun callStamp(millis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val stamp = Instant.ofEpochMilli(millis).atZone(zone)
+    val today = LocalDate.now(zone)
+    val time = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+    return when (stamp.toLocalDate()) {
+        today -> stamp.format(time)
+        today.minusDays(1) -> "Yesterday, " + stamp.format(time)
+        else -> stamp.format(DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault()))
+    }
+}
+
+private fun ruleTag(rule: com.sarim.trinity.data.RuleHit): String = when (rule.kind) {
+    com.sarim.trinity.data.RuleHit.Kind.NAME -> "Name rule"
+    com.sarim.trinity.data.RuleHit.Kind.NUMBER -> "Number rule"
+    com.sarim.trinity.data.RuleHit.Kind.KEYWORD -> "Keyword rule"
+    com.sarim.trinity.data.RuleHit.Kind.COMBO -> "Combined rule"
+    com.sarim.trinity.data.RuleHit.Kind.COMBO_TEXT -> "Text rule"
 }
 
 private val CallEntry.kind: String

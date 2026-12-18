@@ -82,6 +82,7 @@ class MessagesRepository(private val context: Context) {
             Telephony.Sms.DATE,
             Telephony.Sms.READ,
             Telephony.Sms.TYPE,
+            Telephony.Sms.SUBSCRIPTION_ID,
         )
         runCatching {
             context.contentResolver.query(
@@ -98,6 +99,7 @@ class MessagesRepository(private val context: Context) {
                     val body = cursor.getString(2).orEmpty()
                     val date = cursor.getLong(3)
                     val type = cursor.getInt(5)
+                    val subscriptionId = cursor.getInt(6).takeIf { it >= 0 }
                     val name = lookup.of(address)
                     byThread[threadId] = Conversation(
                         threadId = threadId,
@@ -109,6 +111,7 @@ class MessagesRepository(private val context: Context) {
                         rule = BlockMatcher.match(name, address, body, rules, Scope.Texts),
                         lastOutgoing = isOutgoingType(type),
                         muted = muted.contains(threadId),
+                        subscriptionId = subscriptionId,
                     )
                 }
             }
@@ -126,6 +129,7 @@ class MessagesRepository(private val context: Context) {
                     "text",
                     Telephony.Mms.DATE,
                     Telephony.Mms.MESSAGE_TYPE,
+                    Telephony.Mms.SUBSCRIPTION_ID,
                 ),
                 null,
                 null,
@@ -136,6 +140,7 @@ class MessagesRepository(private val context: Context) {
                     val threadId = cursor.getLong(1)
                     val date = mmsDateToMillis(cursor.getLong(4))
                     val type = cursor.getInt(5)
+                    val subscriptionId = cursor.getInt(6).takeIf { it >= 0 }
                     val body = mmsBody(cursor.getString(2), cursor.getString(3))
                     val existing = byThread[threadId]
                     if (existing == null || date > existing.date) {
@@ -151,6 +156,8 @@ class MessagesRepository(private val context: Context) {
                             rule = BlockMatcher.match(name, address, body, rules, Scope.Texts),
                             lastOutgoing = type == MMS_TYPE_OUTGOING,
                             muted = muted.contains(threadId),
+                            subscriptionId = subscriptionId,
+                            isMms = true,
                         )
                     }
                 }

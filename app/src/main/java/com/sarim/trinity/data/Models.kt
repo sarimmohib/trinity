@@ -53,6 +53,10 @@ data class Conversation(
     /** True when the last thing said in the thread was said by the user. */
     val lastOutgoing: Boolean = false,
     val muted: Boolean = false,
+    /** Subscription that carried the newest message, when the provider exposes it. */
+    val subscriptionId: Int? = null,
+    /** True when the newest row in the thread is an MMS rather than an SMS. */
+    val isMms: Boolean = false,
 ) {
     /** Numbers are grouped for reading; stored digits are never rewritten. */
     val shownNumber: String get() = formatDisplayNumber(address)

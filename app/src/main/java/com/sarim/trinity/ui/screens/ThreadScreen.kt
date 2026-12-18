@@ -8,6 +8,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +24,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,10 +35,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -69,11 +77,11 @@ import com.sarim.trinity.data.BlockMatcher
 import com.sarim.trinity.data.Conversation
 import com.sarim.trinity.data.Message
 import com.sarim.trinity.data.MessageState
+import com.sarim.trinity.data.Person
 import com.sarim.trinity.data.ScheduledMessage
 import com.sarim.trinity.mms.MmsAddresses
 import com.sarim.trinity.ui.TrinityState
 import com.sarim.trinity.ui.absoluteStamp
-import com.sarim.trinity.ui.components.Avatar
 import com.sarim.trinity.ui.components.Hairline
 import com.sarim.trinity.ui.components.InkSheet
 import com.sarim.trinity.ui.components.MonoLabel
@@ -86,13 +94,13 @@ import com.sarim.trinity.ui.dayKey
 import com.sarim.trinity.ui.dayLabel
 import com.sarim.trinity.ui.relativeStamp
 import com.sarim.trinity.ui.smsCounter
-import com.sarim.trinity.ui.components.SendButton
-import com.sarim.trinity.ui.components.SimChip
 import com.sarim.trinity.ui.components.SimSheet
 import com.sarim.trinity.ui.theme.Palette
-import java.util.Calendar
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.sarim.trinity.ui.v3.V3Avatar
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +142,22 @@ fun ThreadScreen(
     // the sheet and the header kept saying "Mute". Read the live row instead, the
     // same way PersonScreen re-looks-up its contact by id.
     val live = state.conversations.firstOrNull { it.threadId == conversation.threadId } ?: conversation
+    val person = state.contacts.firstOrNull { p ->
+        p.allNumbers.any { BlockMatcher.sameNumber(it.number, live.address) }
+    }
+    val chosenSim = state.simCards.firstOrNull { it.subscriptionId == state.selectedSubscription }
+        ?: state.simCards.firstOrNull { it.subscriptionId == state.defaultSubscription }
+        ?: state.simCards.singleOrNull()
+    val simMeta = when {
+        state.simCards.isEmpty() -> null
+        state.askEachTime -> "Ask each send"
+        else -> chosenSim?.let { card ->
+            val carrier = card.carrier?.takeIf { it.isNotBlank() }
+                ?: card.label.takeIf { it.isNotBlank() && it != card.tag }
+            if (carrier != null) "${card.tag} ($carrier)" else card.tag
+        }
+    }
+    val showSimPicker = state.simCards.size > 1 || state.askEachTime
 
     // Long press a bubble to start picking texts; a tap then adds or drops.
     val selection = remember(conversation.threadId) { Selection<Message> { it.id } }
@@ -222,19 +246,34 @@ fun ThreadScreen(
         }
     }
 
+    val recipients = MmsAddresses.parse(live.address)
+    val headerName = person?.name ?: live.name
+        ?: if (recipients.size > 1) MmsAddresses.format(recipients) else live.shownNumber
+    val numberLabel = person?.allNumbers
+        ?.firstOrNull { BlockMatcher.sameNumber(it.number, live.address) }
+        ?.label
+        ?.lowercase()
+        ?.replaceFirstChar { it.uppercase() }
+    val headerMeta = listOfNotNull(
+        numberLabel,
+        simMeta,
+        if (live.rule != null) "Held sender" else null,
+        if (live.muted) "Muted" else null,
+    ).joinToString(" · ").ifBlank { "SMS" }
+
     Column(Modifier.fillMaxSize()) {
         ThreadHeader(
-            conversation = live,
-            muted = live.muted,
-            searching = searching,
+            name = headerName,
+            initials = person?.initials ?: live.initials,
+            photoUri = person?.photoUri,
+            meta = headerMeta,
             onBack = {
                 state.setDraft(conversation.threadId, draft)
                 state.closeThread()
                 onBack()
             },
-            onSearch = { searching = !searching; if (!searching) query = "" },
+            onCall = { state.call(live.address, headerName) },
             onMenu = { menuOpen = true },
-            onBlocking = onBlocking,
         )
 
         if (searching) {
@@ -424,9 +463,11 @@ fun ThreadScreen(
             )
         } else {
             Composer(
-                conversation = conversation,
+                conversation = live,
                 onCall = { state.call(conversation.address, conversation.name) },
-                simLabel = state.sendSimLabel(),
+                simMeta = simMeta,
+                showSimPicker = showSimPicker,
+                showQuickReplies = !searching,
                 onSimClick = { simSheet = true },
                 draft = draft,
                 onDraftChange = {
@@ -491,6 +532,7 @@ fun ThreadScreen(
                 },
                 SheetAction("Mark unread") { state.markUnread(conversation.threadId) },
                 SheetAction("Search in conversation") { searching = true },
+                SheetAction("Blocking rules") { onBlocking() },
                 if (conversation.name == null) {
                     SheetAction("Add to contacts") { onNewContact(conversation.address) }
                 } else {
@@ -551,7 +593,7 @@ fun ThreadScreen(
             title = "DETAILS",
             actions = listOf(
                 SheetAction(
-                    "Delivered",
+                    "Time",
                     absoluteStamp(message.date).uppercase(),
                 ) { },
                 SheetAction(
@@ -569,101 +611,141 @@ fun ThreadScreen(
 
 @Composable
 private fun ThreadHeader(
-    conversation: Conversation,
-    muted: Boolean,
-    searching: Boolean,
+    name: String,
+    initials: String,
+    photoUri: String?,
+    meta: String,
     onBack: () -> Unit,
-    onSearch: () -> Unit,
+    onCall: () -> Unit,
     onMenu: () -> Unit,
-    onBlocking: () -> Unit,
 ) {
-    // The provider owns thread grouping; this only labels a joined MMS address.
-    val recipients = conversation.address.let(MmsAddresses::parse)
-    val headerName = conversation.name
-        ?: if (recipients.size > 1) MmsAddresses.format(recipients) else conversation.shownNumber
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .padding(horizontal = 20.dp),
+                .height(64.dp)
+                .padding(start = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "Back",
-                tint = Palette.Ink,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable { onBack() },
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clickable(onClickLabel = "Back") { onBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Palette.Ink,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            V3Avatar(
+                initials = initials,
+                photoUri = photoUri,
+                size = 36,
+                background = Palette.GreenWash,
+                contentColor = Palette.Green,
             )
-            Spacer(Modifier.width(12.dp))
-            Avatar(conversation.initials, filled = false, size = 38)
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    headerName,
-                    fontSize = 15.sp,
+                    name,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Palette.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                val meta = buildString {
-                    if (conversation.name != null) {
-                        append(conversation.shownNumber)
-                        append(" · ")
-                    }
-                    append(if (conversation.rule != null) "HELD SENDER" else "SMS")
-                    if (muted) append(" · MUTED")
-                }
-                MonoLabel(meta, size = 8, color = Palette.Faint)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    meta,
+                    fontSize = 12.sp,
+                    color = Palette.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            HeaderIcon(Icons.Outlined.Search, "Search", searching, onSearch)
-            Spacer(Modifier.width(14.dp))
-            HeaderIcon(Icons.Outlined.Shield, "Blocking", false, onBlocking)
-            Spacer(Modifier.width(14.dp))
-            HeaderIcon(Icons.Outlined.MoreHoriz, "More", false, onMenu)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Call") { onCall() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.Phone,
+                    contentDescription = "Call",
+                    tint = Palette.Ink,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "More") { onMenu() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.MoreVert,
+                    contentDescription = "More",
+                    tint = Palette.Ink,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
         Hairline()
     }
 }
 
-@Composable
-private fun HeaderIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Icon(
-        icon,
-        contentDescription = label,
-        tint = if (active) Palette.Ink else Palette.Muted,
-        modifier = Modifier
-            .size(19.dp)
-            .clickable { onClick() },
-    )
+/** Time under each bubble: the clock today, the day and clock before that. */
+private fun bubbleStamp(epochMillis: Long): String {
+    if (epochMillis <= 0L) return ""
+    val zone = ZoneId.systemDefault()
+    val moment = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    val day = moment.toLocalDate()
+    val today = LocalDate.now(zone)
+    val time = moment.format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+    return when {
+        day == today -> time
+        day == today.minusDays(1) -> "Yesterday, $time"
+        day.year == today.year -> day.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())) + ", $time"
+        else -> day.format(DateTimeFormatter.ofPattern("MMM d yyyy", Locale.getDefault())) + ", $time"
+    }
+}
+
+/** "Tomorrow, 9:00 AM" — the real send time, not a placeholder. */
+private fun scheduledStamp(epochMillis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val day = Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    val time = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+        .format(Instant.ofEpochMilli(epochMillis).atZone(zone))
+    val dayText = when {
+        day == today -> "Today"
+        day == today.plusDays(1) -> "Tomorrow"
+        day == today.minusDays(1) -> "Yesterday"
+        day.year == today.year -> day.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
+        else -> day.format(DateTimeFormatter.ofPattern("MMM d yyyy", Locale.getDefault()))
+    }
+    return "$dayText, $time"
 }
 
 @Composable
 private fun DayRule(label: String) {
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(top = 6.dp, bottom = 2.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .height(1.dp)
-                .weight(1f)
-                .background(Palette.LineSoft),
-        )
-        MonoLabel(label, color = Palette.Faint, size = 8, modifier = Modifier.padding(horizontal = 10.dp))
-        Box(
-            Modifier
-                .height(1.dp)
-                .weight(1f)
-                .background(Palette.LineSoft),
+        Text(
+            label.uppercase(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.1.sp,
+            color = Palette.Muted,
         )
     }
 }
@@ -701,30 +783,61 @@ private fun rememberMmsThumbnail(uriString: String?): State<Bitmap?> {
 
 @Composable
 private fun ScheduledCard(entry: ScheduledMessage, state: TrinityState) {
-    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.sendAt))
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .background(Palette.Bone, RoundedCornerShape(12.dp))
-            .border(1.dp, Palette.Line, RoundedCornerShape(12.dp))
-            .padding(12.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(Palette.AmberWash)
+            .border(1.dp, Palette.LineSoft, RoundedCornerShape(18.dp))
+            .padding(start = 14.dp, end = 6.dp, top = 13.dp, bottom = 13.dp),
     ) {
-        MonoLabel("SCHEDULED ~$time", color = Palette.Blue, size = 8)
-        Spacer(Modifier.height(4.dp))
-        Text(entry.body, fontSize = 12.sp, color = Palette.Ink, maxLines = 2)
-        entry.lastError?.let { error ->
-            Spacer(Modifier.height(4.dp))
-            MonoLabel(error, color = Palette.Faint, size = 7)
-        }
-        Spacer(Modifier.height(8.dp))
-        MonoLabel(
-            "CANCEL",
-            color = Palette.Ink,
-            size = 8,
-            modifier = Modifier.clickable(onClickLabel = "Cancel scheduled message") {
-                state.cancelScheduled(entry.id)
-            },
+        Icon(
+            Icons.Outlined.Schedule,
+            contentDescription = null,
+            tint = Palette.Amber,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(17.dp),
         )
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Scheduled for ${scheduledStamp(entry.sendAt)}",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.Ink,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "\"${entry.body}\"",
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = Palette.Muted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            entry.lastError?.let { error ->
+                Spacer(Modifier.height(4.dp))
+                Text(error, fontSize = 10.5.sp, color = Palette.Red)
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .clickable(onClickLabel = "Cancel scheduled message") {
+                    state.cancelScheduled(entry.id)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Close,
+                contentDescription = "Cancel scheduled message",
+                tint = Palette.Muted,
+                modifier = Modifier.size(17.dp),
+            )
+        }
     }
 }
 
@@ -738,83 +851,90 @@ private fun MessageBubble(
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
+    val shape = RoundedCornerShape(18.dp)
+    val outgoing = message.outgoing
+    val bubbleColor = if (outgoing) {
+        if (Palette.isDark) Color(0xFF0E7C5B) else Palette.Green
+    } else {
+        Palette.Paper
+    }
+    val contentColor = if (outgoing) Color.White else Palette.Ink
+    val status = when (message.state) {
+        MessageState.SENDING -> "Sending"
+        MessageState.FAILED -> "Not sent"
+        MessageState.SENT -> if (outgoing) "Sent" else null
+        MessageState.RECEIVED -> null
+    }
+    Column(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start,
     ) {
-        if (selecting && !message.outgoing) {
-            SelectionMark(selected)
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(
-            Modifier
-                .width(272.dp)
-                .background(
-                    if (message.outgoing) Palette.Ink else Palette.Paper,
-                    RoundedCornerShape(12.dp),
-                )
-                .border(
-                    1.dp,
-                    if (message.outgoing) Palette.Ink else Palette.Line,
-                    RoundedCornerShape(12.dp),
-                )
-                .then(
-                    if (selected) {
-                        Modifier.border(
-                            2.dp,
-                            androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                            shape,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selecting && !outgoing) {
+                SelectionMark(selected)
+                Spacer(Modifier.width(8.dp))
+            }
+            Column(
+                Modifier
+                    .widthIn(max = 284.dp)
+                    .clip(shape)
+                    .background(bubbleColor, shape)
+                    .border(
+                        1.dp,
+                        if (outgoing) Color.Transparent else Palette.Line,
+                        shape,
+                    )
+                    .then(
+                        if (selected) {
+                            Modifier.border(2.dp, Palette.Blue, shape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                if (message.isMms) {
+                    val thumbnail by rememberMmsThumbnail(message.attachmentUri)
+                    val bitmap = thumbnail
+                    if (bitmap != null) {
+                        Image(
+                            bitmap.asImageBitmap(),
+                            contentDescription = "Picture message",
+                            modifier = Modifier
+                                .size(176.dp, 120.dp)
+                                .clip(RoundedCornerShape(12.dp)),
                         )
                     } else {
-                        Modifier
-                    },
-                )
-                .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-                .padding(horizontal = 13.dp, vertical = 10.dp),
-        ) {
-            if (message.isMms) {
-                val thumbnail by rememberMmsThumbnail(message.attachmentUri)
-                val bitmap = thumbnail
-                if (bitmap != null) {
-                    Image(
-                        bitmap.asImageBitmap(),
-                        contentDescription = "Picture message",
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
-                } else {
-                    Text("PHOTO", fontSize = 13.sp, color = if (message.outgoing) Palette.Paper else Palette.Ink)
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-            Text(
-                highlight(message.body.ifBlank { "(no text)" }, query, message.outgoing),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                color = if (message.outgoing) Palette.Paper else Palette.Ink,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                buildString {
-                    append(relativeStamp(message.date))
-                    when (message.state) {
-                        MessageState.SENDING -> append(" · SENDING")
-                        MessageState.FAILED -> append(" · NOT SENT")
-                        else -> Unit
+                        Text("PHOTO", fontSize = 13.sp, color = contentColor)
                     }
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 8.sp,
-                color = if (message.outgoing) Palette.Wash else Palette.Faint,
-            )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text(
+                    highlight(message.body.ifBlank { "(no text)" }, query, outgoing),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = contentColor,
+                )
+            }
+            if (selecting && outgoing) {
+                Spacer(Modifier.width(8.dp))
+                SelectionMark(selected)
+            }
         }
-        if (selecting && message.outgoing) {
-            Spacer(Modifier.width(8.dp))
-            SelectionMark(selected)
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            buildString {
+                append(bubbleStamp(message.date))
+                if (status != null) {
+                    append(" · ")
+                    append(status)
+                }
+            },
+            fontSize = 10.5.sp,
+            color = if (outgoing) Palette.Muted else Palette.Faint,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
     }
 }
 
@@ -865,27 +985,45 @@ private fun FailedNote(reason: String?, onRetry: () -> Unit, onDismiss: () -> Un
 private fun Composer(
     conversation: Conversation,
     onCall: () -> Unit,
-    simLabel: String?,
+    simMeta: String?,
+    showSimPicker: Boolean,
+    showQuickReplies: Boolean,
     onSimClick: () -> Unit,
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
 ) {
     val canSend = draft.isNotBlank()
+    val placeholder = "Text message" + (simMeta?.let { " · $it" } ?: "")
     Column {
+        if (showQuickReplies && draft.isEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("Sounds good!", "On my way", "Call you in 5").forEach { reply ->
+                    QuickReplyChip(reply) { onDraftChange(reply) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Hairline()
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // Calling from a thread is a thumb distance, not a trip to the top edge.
             Box(
                 Modifier
-                    .size(42.dp)
-                    .border(1.dp, Palette.Line, RoundedCornerShape(21.dp))
-                    .background(Palette.Paper, RoundedCornerShape(21.dp))
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Palette.Line, CircleShape)
+                    .background(Palette.Paper, CircleShape)
                     .clickable { onCall() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -896,46 +1034,67 @@ private fun Composer(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            if (simLabel != null) {
-                Spacer(Modifier.width(8.dp))
-                SimChip(simLabel) { onSimClick() }
-            }
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .weight(1f)
                     .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(21.dp))
                     .border(1.dp, Palette.Line, RoundedCornerShape(21.dp))
-                    .background(Palette.Bone, RoundedCornerShape(21.dp))
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .background(Palette.Paper, RoundedCornerShape(21.dp))
+                    .padding(start = 14.dp, end = if (showSimPicker) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
             ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    textStyle = TextStyle(fontSize = 13.sp, color = Palette.Ink, lineHeight = 18.sp),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Send,
-                    ),
-                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
-                    decorationBox = { inner ->
-                        Box {
-                            if (draft.isEmpty()) {
-                                Text(
-                                    "Message ${conversation.name ?: conversation.shownNumber}",
-                                    fontSize = 12.sp,
-                                    color = Palette.Faint,
-                                )
-                            }
-                            inner()
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = onDraftChange,
+                            textStyle = TextStyle(fontSize = 13.5.sp, color = Palette.Ink, lineHeight = 19.sp),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Send,
+                            ),
+                            keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (draft.isEmpty()) {
+                                        Text(
+                                            placeholder,
+                                            fontSize = 13.sp,
+                                            color = Palette.Faint,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (showSimPicker) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(onClickLabel = "Choose SIM") { onSimClick() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.SwapHoriz,
+                                contentDescription = "Choose SIM",
+                                tint = Palette.Muted,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    }
+                }
             }
-            Spacer(Modifier.width(10.dp))
-            SendButton(enabled = canSend, onClick = onSend)
+            Spacer(Modifier.width(8.dp))
+            ThreadSendButton(enabled = canSend, onClick = onSend)
         }
         if (draft.isNotEmpty()) {
             Row(
@@ -948,6 +1107,45 @@ private fun Composer(
                 MonoLabel(smsCounter(draft), color = Palette.Faint, size = 7)
             }
         }
+    }
+}
+
+@Composable
+private fun QuickReplyChip(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Palette.Paper, RoundedCornerShape(18.dp))
+            .border(1.dp, Palette.Line, RoundedCornerShape(18.dp))
+            .clickable(onClickLabel = "Use quick reply") { onClick() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 12.5.sp, color = Palette.Ink)
+    }
+}
+
+@Composable
+private fun ThreadSendButton(enabled: Boolean, onClick: () -> Unit) {
+    val fill = if (enabled) {
+        if (Palette.isDark) Color(0xFF0E7C5B) else Palette.Green
+    } else {
+        Palette.Wash
+    }
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(fill, CircleShape)
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.AutoMirrored.Outlined.Send,
+            contentDescription = "Send",
+            tint = if (enabled) Color.White else Palette.Faint,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

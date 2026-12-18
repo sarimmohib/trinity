@@ -158,4 +158,65 @@ class CallScreeningTest {
         assertFalse(decision.silence)
         assertEquals("NUMBER RULE", decision.reason)
     }
+
+    private val privateSilence = ScreeningSettings(
+        screenPrivate = true,
+        action = ScreeningAction.SILENCE,
+    )
+    private val privateReject = ScreeningSettings(
+        screenPrivate = true,
+        action = ScreeningAction.REJECT,
+    )
+
+    @Test
+    fun privateScreening_off_allowsWithheldNumber() {
+        val decision = CallScreening.decide("", null, BlockStore.Rules(), screeningOff)
+        assertFalse(decision.reject)
+        assertFalse(decision.silence)
+        assertNull(decision.reason)
+    }
+
+    @Test
+    fun privateScreening_on_actsOnBlankAndAnonymousNumbers() {
+        listOf("", "   ", "Private", "private number", "Anonymous", "Restricted", "Withheld")
+            .forEach { number ->
+                val decision = CallScreening.decide(number, null, BlockStore.Rules(), privateSilence)
+                assertTrue("expected silence for '$number'", decision.silence)
+                assertFalse(decision.reject)
+                assertEquals(CallScreening.PRIVATE_REASON, decision.reason)
+            }
+    }
+
+    @Test
+    fun privateScreening_respectsRejectAction() {
+        val decision = CallScreening.decide("Private", null, BlockStore.Rules(), privateReject)
+        assertTrue(decision.reject)
+        assertFalse(decision.silence)
+        assertEquals(CallScreening.PRIVATE_REASON, decision.reason)
+    }
+
+    @Test
+    fun privateScreening_doesNotTouchVisibleNumbersEvenWithoutName() {
+        val decision = CallScreening.decide("03007712008", null, BlockStore.Rules(), privateSilence)
+        assertFalse(decision.silence)
+        assertFalse(decision.reject)
+        assertNull(decision.reason)
+    }
+
+    @Test
+    fun privateScreening_doesNotOverrideEmergency() {
+        val emergency = CallScreening.decide("911", null, BlockStore.Rules(), privateReject)
+        assertFalse(emergency.silence)
+        assertFalse(emergency.reject)
+        assertNull(emergency.reason)
+    }
+
+    @Test
+    fun isPrivate_matchesOnlyWithheldLabels() {
+        assertTrue(CallScreening.isPrivate(""))
+        assertTrue(CallScreening.isPrivate("Private"))
+        assertTrue(CallScreening.isPrivate("Anonymous"))
+        assertFalse(CallScreening.isPrivate("03001234567"))
+        assertFalse(CallScreening.isPrivate("Private Bank"))
+    }
 }

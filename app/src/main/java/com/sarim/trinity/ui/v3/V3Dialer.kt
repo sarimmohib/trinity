@@ -1,0 +1,625 @@
+package com.sarim.trinity.ui.v3
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Backspace
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sarim.trinity.data.BlockMatcher
+import com.sarim.trinity.data.Person
+import com.sarim.trinity.data.T9
+import com.sarim.trinity.ui.TrinityState
+import com.sarim.trinity.ui.formatNumber
+import kotlinx.coroutines.delay
+
+private val dialKeys = listOf(
+    listOf("1" to "", "2" to "ABC", "3" to "DEF"),
+    listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
+    listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
+    listOf("*" to "", "0" to "+", "#" to ""),
+)
+
+/**
+ * The Dialer tab. The suggestion card is only ever composed when there is a
+ * real T9 or recent-call match. With no match the scrollable suggestion area is
+ * simply empty: it can never sit on top of the field or the keypad, which is the
+ * failure that made the previous 3.0 dialer unusable.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun V3DialerScreen(
+    state: TrinityState,
+    onNewContact: (String) -> Unit,
+    onNewMessage: (String) -> Unit,
+) {
+    LaunchedEffect(Unit) { state.refreshIfStale() }
+    val number = state.dialpadNumber
+    val digits = number.filter { it.isDigit() }
+    val rules by state.blockStore.rules.collectAsState()
+    val blocked = BlockMatcher.match(null, number, null, rules)
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
+
+    val known = remember(digits, state.contacts) {
+        if (digits.length >= 5) {
+            state.contacts.firstOrNull { person ->
+                person.allNumbers.any { BlockMatcher.sameNumber(it.number, digits) }
+            }
+        } else null
+    }
+    val contactMatches = remember(digits, state.contacts, known) {
+        if (digits.isEmpty()) emptyList()
+        else T9.filterContacts(digits, state.contacts)
+            .filter { (person, _) -> person.id != known?.id }
+            .take(3)
+    }
+    val recentMatches = remember(digits, state.calls) {
+        if (digits.isEmpty()) emptyList()
+        else {
+            val seen = HashSet<String>()
+            T9.filterCalls(digits, state.calls)
+                .filter { (entry, _) ->
+                    val key = entry.number.filter { it.isDigit() }.ifEmpty { entry.number }
+                    seen.add(key)
+                }
+                .take(3)
+        }
+    }
+    val showMatches = digits.isNotEmpty() && (contactMatches.isNotEmpty() || recentMatches.isNotEmpty())
+    // Spelling a name (as the field promises) calls the person it resolves to, the
+    // way the mockup's CALL button shows the matched contact's number. Only a
+    // genuine name match counts: a digit sequence that matched a number, or an
+    // emergency number, must never be redirected to somebody else.
+    val nameContactMatches = remember(digits, contactMatches, known) {
+        if (digits.length >= 3 && known == null && !BlockMatcher.isEmergency(number)) {
+            contactMatches.filter { (_, match) -> !match.matchedNumber && match.nameMatchIndices.isNotEmpty() }.take(2)
+        } else emptyList()
+    }
+    val nameRecentMatches = remember(digits, recentMatches, known, nameContactMatches) {
+        if (digits.length >= 3 && known == null && nameContactMatches.isEmpty() && !BlockMatcher.isEmergency(number)) {
+            recentMatches.filter { (entry, match) ->
+                !match.matchedNumber && match.nameMatchIndices.isNotEmpty() && !entry.name.isNullOrBlank()
+            }.take(2)
+        } else emptyList()
+    }
+    val nameMatchContact = nameContactMatches.firstOrNull()?.first
+    val nameMatchRecent = nameRecentMatches.firstOrNull()?.first
+    val callNumber = known?.number ?: nameMatchContact?.number ?: nameMatchRecent?.number ?: number
+    val callName = known?.name ?: nameMatchContact?.name ?: nameMatchRecent?.name
+    val canCall = callNumber.isNotBlank()
+    val letterHint = when {
+        digits.isEmpty() -> "DIAL A NUMBER OR SPELL A NAME"
+        known != null -> known.name.uppercase()
+        nameContactMatches.isNotEmpty() -> nameContactMatches.joinToString(" / ") { (person, match) ->
+            matchedLetters(person.name, match.nameMatchIndices)
+        }
+        nameRecentMatches.isNotEmpty() -> nameRecentMatches.joinToString(" / ") { (entry, match) ->
+            matchedLetters(entry.name.orEmpty(), match.nameMatchIndices)
+        }
+        else -> digitLetters(digits)
+    }
+
+    fun append(text: String) {
+        state.typeDigits(number + text)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrinityMark(Modifier.size(26.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "TRINITY",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                color = V3.Ink,
+            )
+        }
+
+        // The middle of the screen belongs to suggestions. The card is bottom
+        // aligned against the number field, exactly where the mockup puts it, and
+        // it is absent (not an empty placeholder) when nothing matches.
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+        ) {
+            val showBlocked = blocked != null
+            if (showMatches || showBlocked || copied || !state.canPlaceCalls()) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.Bottom,
+                ) {
+                    if (showMatches) {
+                        MatchCard(title = "T9 MATCHES") {
+                            if (contactMatches.isNotEmpty()) {
+                                contactMatches.forEachIndexed { index, (person, _) ->
+                                    DialContactRow(
+                                        initials = person.initials,
+                                        photoUri = person.photoUri,
+                                        title = person.name,
+                                        detail = formatNumber(person.number),
+                                        starred = person.starred,
+                                        onFill = { state.typeDigits(person.number) },
+                                        onCall = { state.call(person.number, person.name) },
+                                        onMessage = { onNewMessage(person.number) },
+                                    )
+                                    if (index != contactMatches.lastIndex) RowRule()
+                                }
+                            } else {
+                                recentMatches.forEachIndexed { index, (entry, _) ->
+                                    DialContactRow(
+                                        initials = entry.initials,
+                                        photoUri = null,
+                                        title = entry.displayName,
+                                        detail = formatNumber(entry.number),
+                                        starred = false,
+                                        onFill = { state.typeDigits(entry.number) },
+                                        onCall = { state.call(entry.number, entry.name) },
+                                        onMessage = { onNewMessage(entry.number) },
+                                    )
+                                    if (index != recentMatches.lastIndex) RowRule()
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (showBlocked && blocked != null) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(V3.RedWash)
+                                .clickable { state.removeNumber(blocked.value) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = V3.Red, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Blocked by rules",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = V3.Red,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Mono("UNBLOCK", color = V3.Red, size = 8, spacing = 1.1f)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (!state.canPlaceCalls()) {
+                        NoticeLine("No telephony on this device · a call cannot connect")
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    if (copied) {
+                        NoticeLine("Copied number")
+                    }
+                }
+            }
+        }
+
+        // The digits and the fixed keypad never depend on what the suggestion
+        // area is doing.
+        val fieldShape = RoundedCornerShape(18.dp)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .shadow(1.5.dp, fieldShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.08f))
+                .clip(fieldShape)
+                .background(V3.Surface)
+                .border(1.dp, V3.Line, fieldShape)
+                .padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                if (number.isNotEmpty()) {
+                                    clipboard.setText(AnnotatedString(number))
+                                    copied = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                        ),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        if (number.isEmpty()) "" else formatNumber(number).withDigitSpace(),
+                        color = V3.Ink,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        letterHint,
+                        color = if (known != null) V3.Green else V3.Muted,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(V3.LineSoft),
+                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .combinedClickable(
+                            onClick = { if (number.isNotEmpty()) state.typeDigits(number.dropLast(1)) },
+                            onLongClick = { state.typeDigits("") },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Backspace,
+                        contentDescription = "Delete digit",
+                        tint = if (number.isEmpty()) V3.Faint else V3.Ink,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clickable(enabled = number.isNotBlank()) {
+                            if (number.isNotBlank()) onNewContact(number)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.PersonAdd,
+                        contentDescription = "Save as new contact",
+                        tint = if (number.isBlank()) V3.Faint else V3.Ink,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            dialKeys.forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().height(55.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    row.forEach { (digit, letters) ->
+                        DialKey(
+                            digit = digit,
+                            letters = letters,
+                            onTap = { append(digit) },
+                            onLong = if (digit == "0") ({ append("+") }) else null,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+
+        if (state.simCards.size >= 2) {
+            val chosen = state.selectedSubscription ?: state.defaultSubscription
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, V3.Line, RoundedCornerShape(16.dp))
+                    .padding(2.dp),
+            ) {
+                state.simCards.forEach { card ->
+                    val active = chosen == card.subscriptionId
+                    val text = buildString {
+                        append(card.tag.uppercase())
+                        card.carrier?.takeIf { it.isNotBlank() }?.let { append(" · "); append(it) }
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) V3.Green else Color.Transparent)
+                            .clickable { state.selectSim(if (active) null else card.subscriptionId) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text,
+                            color = if (active) Color.White else V3.Muted,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+        }
+
+        val buttonShape = RoundedCornerShape(27.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                .height(54.dp)
+                .shadow(
+                    7.dp,
+                    buttonShape,
+                    clip = false,
+                    ambientColor = if (canCall) V3.Green.copy(alpha = 0.30f) else Color.Transparent,
+                    spotColor = if (canCall) V3.Green.copy(alpha = 0.32f) else Color.Transparent,
+                )
+                .clip(buttonShape)
+                .background(if (canCall) V3.Green else V3.Line)
+                .clickable(enabled = canCall) {
+                    if (canCall) state.call(callNumber, callName)
+                },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.Phone,
+                contentDescription = null,
+                tint = if (canCall) Color.White else V3.Faint,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                if (number.isEmpty()) "CALL" else "CALL · " + formatNumber(callNumber),
+                color = if (canCall) Color.White else V3.Faint,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.DialKey(digit: String, letters: String, onTap: () -> Unit, onLong: (() -> Unit)?) {
+    val shape = RoundedCornerShape(16.dp)
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .shadow(1.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape)
+            .background(V3.Surface)
+            .border(1.dp, V3.Line, shape)
+            .combinedClickable(
+                onClick = onTap,
+                onLongClick = {
+                    if (onLong != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onLong()
+                    }
+                },
+            ),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            digit,
+            color = V3.Ink,
+            fontSize = 25.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (letters.isNotEmpty()) {
+            Text(
+                letters,
+                color = V3.Muted,
+                fontSize = 9.sp,
+                letterSpacing = 0.8.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MatchCard(title: String, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(2.5.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape)
+            .background(V3.Surface)
+            .border(1.dp, V3.Line, shape),
+    ) {
+        Mono(
+            title,
+            color = V3.Muted,
+            size = 10,
+            spacing = 1.5f,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
+        )
+        content()
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun DialContactRow(
+    initials: String,
+    photoUri: String?,
+    title: String,
+    detail: String,
+    starred: Boolean,
+    onFill: () -> Unit,
+    onCall: () -> Unit,
+    onMessage: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onFill() }
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        V3Avatar(initials, photoUri, size = 39)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = V3.Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                detail,
+                color = V3.Muted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (starred) {
+            Icon(Icons.Filled.Star, contentDescription = "Favourite", tint = V3.Muted, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(2.dp))
+        }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onCall() }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Phone, contentDescription = "Call " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
+        }
+        Box(Modifier.size(34.dp).clip(CircleShape).clickable { onMessage() }, contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "Message " + title, tint = V3.Ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun RowRule() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 67.dp, end = 14.dp)
+            .height(1.dp)
+            .background(V3.LineSoft),
+    )
+}
+
+@Composable
+private fun NoticeLine(text: String) {
+    Text(
+        text,
+        color = V3.Muted,
+        fontSize = 11.5.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    )
+}
+
+/** The letters of a matched name for the typed digits, e.g. J·A·M. */
+private fun matchedLetters(name: String, indices: Set<Int>): String =
+    indices.sorted().mapNotNull { index -> name.getOrNull(index)?.uppercaseChar() }
+        .takeIf { it.isNotEmpty() }?.joinToString("·") ?: name.trim().uppercase()
+
+private fun digitLetters(digits: String): String {
+    val groups = digits.mapNotNull { digit ->
+        when (digit) {
+            '2' -> "ABC"
+            '3' -> "DEF"
+            '4' -> "GHI"
+            '5' -> "JKL"
+            '6' -> "MNO"
+            '7' -> "PQRS"
+            '8' -> "TUV"
+            '9' -> "WXYZ"
+            else -> null
+        }?.chunked(1)?.joinToString("-")
+    }
+    return groups.joinToString(" / ")
+}
+
+/** The mockup spaces the typed digits; keep the real number intact for calling. */
+private fun String.withDigitSpace(): String {
+    if (length <= 4) return chunked(1).joinToString(" ")
+    return this
+}

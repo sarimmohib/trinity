@@ -9,7 +9,10 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +73,7 @@ import com.sarim.trinity.ui.components.InkSheet
 import com.sarim.trinity.ui.components.MonoLabel
 import com.sarim.trinity.ui.components.SheetAction
 import com.sarim.trinity.ui.theme.Palette
+import com.sarim.trinity.ui.v3.V3
 import com.sarim.trinity.ui.theme.Brightness
 import com.sarim.trinity.ui.theme.ThemePrefs
 import kotlinx.coroutines.launch
@@ -175,6 +180,7 @@ fun SettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
+            .background(V3.Bg)
             .verticalScroll(rememberScrollState()),
     ) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 14.dp)) {
@@ -183,7 +189,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Settings", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Palette.Ink)
+                Text("Settings", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = V3.Ink)
                 Icon(
                     Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Back",
@@ -194,7 +200,7 @@ fun SettingsScreen(
                 )
             }
             Spacer(Modifier.height(3.dp))
-            MonoLabel("TRINITY ${BuildConfig.VERSION_NAME}")
+            MonoLabel("TRINITY ${BuildConfig.VERSION_NAME}", color = V3.Faint)
         }
         Hairline()
 
@@ -291,7 +297,7 @@ fun SettingsScreen(
 
         SettingsSection("CALL SCREENING")
         SettingsRow(
-            label = "Screen unknown callers",
+            label = "Block unknown callers",
             sub = when {
                 !screeningHeld -> "IN-CALL BEHAVIOUR IS USED INSTEAD"
                 screening.screenUnknown -> "UNKNOWN NUMBERS ARE FILTERED"
@@ -304,6 +310,20 @@ fun SettingsScreen(
             },
         )
         SettingsRow(
+            label = "Block private callers",
+            sub = when {
+                !screeningSupported -> "NEEDS ANDROID 10 OR NEWER"
+                !screeningHeld -> "APPLIES ONCE THE SCREENING ROLE IS SET"
+                screening.screenPrivate -> "WITHHELD NUMBERS ARE FILTERED"
+                else -> "OFF · WITHHELD NUMBERS RING NORMALLY"
+            },
+            icon = Icons.Outlined.Shield,
+            toggle = screening.screenPrivate,
+            onToggle = { enabled ->
+                state.setScreening(screening.copy(screenPrivate = enabled))
+            },
+        )
+        SettingsRow(
             label = "Screening action",
             value = when (screening.action) {
                 ScreeningAction.SILENCE -> "SILENCE"
@@ -312,7 +332,7 @@ fun SettingsScreen(
             sub = when {
                 !screeningSupported -> "REJECT IS USED BELOW ANDROID 10"
                 !screeningHeld -> "APPLIES ONCE THE SCREENING ROLE IS SET"
-                else -> "FOR RULE-MATCHED AND UNKNOWN CALLERS"
+                else -> "FOR RULE-MATCHED, UNKNOWN AND PRIVATE CALLERS"
             },
             icon = Icons.Outlined.Shield,
             onClick = { actionSheet = true },
@@ -422,9 +442,11 @@ fun SettingsScreen(
         SettingsRow(
             label = "Start on",
             value = when (state.startTab) {
-                0 -> "CALLS"
-                1 -> "MESSAGES"
-                else -> "CONTACTS"
+                0 -> "DIALER"
+                1 -> "RECENTS"
+                2 -> "CONTACTS"
+                3 -> "MESSAGES"
+                else -> "TRINITY SHIELD"
             },
             sub = "FIRST SCREEN WHEN TRINITY OPENS",
             icon = Icons.Outlined.Phone,
@@ -663,14 +685,20 @@ fun SettingsScreen(
         InkSheet(
             title = "START ON",
             actions = listOf(
-                SheetAction("Calls", if (state.startTab == 0) "ON" else null) {
+                SheetAction("Dialer", if (state.startTab == 0) "ON" else null) {
                     state.selectStartTab(0)
                 },
-                SheetAction("Messages", if (state.startTab == 1) "ON" else null) {
+                SheetAction("Recents", if (state.startTab == 1) "ON" else null) {
                     state.selectStartTab(1)
                 },
                 SheetAction("Contacts", if (state.startTab == 2) "ON" else null) {
                     state.selectStartTab(2)
+                },
+                SheetAction("Messages", if (state.startTab == 3) "ON" else null) {
+                    state.selectStartTab(3)
+                },
+                SheetAction("Trinity Shield", if (state.startTab == 4) "ON" else null) {
+                    state.selectStartTab(4)
                 },
             ),
             onDismiss = { startTabSheet = false },
@@ -742,7 +770,7 @@ private fun SettingsSection(label: String) {
             .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        MonoLabel(label, size = 8, color = Palette.Faint)
+        MonoLabel(label, size = 8, color = V3.Faint)
     }
 }
 
@@ -751,22 +779,23 @@ private fun SettingsSection(label: String) {
 private fun StaticRow(label: String, value: String, sub: String? = null) {
     Row(
         Modifier
-            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .padding(horizontal = 16.dp, vertical = 3.dp)
             .fillMaxWidth()
-            .height(58.dp)
-            .glassBlock(Palette.Accents[1], 20.dp)
-            .padding(horizontal = 14.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .background(V3.Surface)
+            .border(1.dp, V3.Line, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = V3.Ink)
             if (sub != null) {
-                Spacer(Modifier.height(2.dp))
-                MonoLabel(sub, size = 8, color = Palette.Faint)
+                Spacer(Modifier.height(3.dp))
+                Text(sub, fontSize = 12.sp, color = V3.Muted)
             }
         }
         if (value.isNotBlank()) {
-            MonoLabel(value, size = 9, color = Palette.Muted)
+            MonoLabel(value, size = 9, color = V3.Faint)
         }
     }
 }
@@ -782,43 +811,53 @@ private fun SettingsRow(
     onClick: (() -> Unit)? = null,
     talkBackLabel: String? = null,
 ) {
-    val tint = Palette.Accents[(label.hashCode() and 0x7FFFFFFF) % Palette.Accents.size]
     Row(
         Modifier
-            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .padding(horizontal = 16.dp, vertical = 3.dp)
             .fillMaxWidth()
-            .height(62.dp)
-            .glassBlock(tint, 20.dp)
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(V3.Surface)
+            .border(1.dp, V3.Line, RoundedCornerShape(16.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .then(if (talkBackLabel != null) Modifier.semantics { contentDescription = talkBackLabel } else Modifier)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(V3.GreenWash),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = V3.GreenDeep, modifier = Modifier.size(17.dp))
+            }
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = V3.Ink)
             if (sub != null) {
-                Spacer(Modifier.height(2.dp))
-                MonoLabel(sub, size = 8, color = Palette.Faint)
+                Spacer(Modifier.height(3.dp))
+                Text(sub, fontSize = 12.sp, color = V3.Muted)
             }
         }
         if (value != null) {
-            MonoLabel(value, size = 9, color = Palette.Muted)
+            Spacer(Modifier.width(8.dp))
+            MonoLabel(value, size = 9, color = V3.Faint)
         }
         if (toggle != null && onToggle != null) {
             Spacer(Modifier.width(10.dp))
             Toggle(toggle, onToggle)
         }
         if (onClick != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Icon(
                 Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = Palette.Faint,
-                modifier = Modifier.size(15.dp),
+                tint = V3.Faint,
+                modifier = Modifier.size(16.dp),
             )
         }
     }

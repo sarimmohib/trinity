@@ -163,13 +163,42 @@ class TrinityState(private val context: Context, private val scope: CoroutineSco
         uiPrefs.edit().putBoolean("motion_enabled", enabled).apply()
     }
 
-    var startTab by mutableStateOf(uiPrefs.getInt("start_tab", 0))
+    var startTab by mutableStateOf(readStartTab())
         private set
 
+    /**
+     * 2.2 stored 0 = Calls, 1 = Messages, 2 = Contacts. 3.0 has five tabs where
+     * 0 = Dialer, 1 = Recents, 2 = Contacts, 3 = Messages, 4 = Settings. Migrate
+     * once and remember that the new layout was applied, so a user who picked
+     * Messages (1) is not left on Recents.
+     */
+    private fun readStartTab(): Int {
+        val raw = uiPrefs.getInt("start_tab", 0)
+        if (!uiPrefs.getBoolean("tab_layout_5", false)) {
+            // No saved choice (fresh install, or the 2.2 default) opens the Dialer.
+            // Only an explicit 2.2 "Calls" choice maps to Recents.
+            val migrated = if (!uiPrefs.contains("start_tab")) 0 else when (raw) {
+                0 -> 1
+                1 -> 3
+                2 -> 2
+                else -> raw
+            }.coerceIn(0, 4)
+            uiPrefs.edit()
+                .putInt("start_tab", migrated)
+                .putBoolean("tab_layout_5", true)
+                .apply()
+            return migrated
+        }
+        return raw.coerceIn(0, 4)
+    }
+
     fun selectStartTab(index: Int) {
-        val tab = index.coerceIn(0, 2)
+        val tab = index.coerceIn(0, 4)
         startTab = tab
-        uiPrefs.edit().putInt("start_tab", tab).apply()
+        uiPrefs.edit()
+            .putInt("start_tab", tab)
+            .putBoolean("tab_layout_5", true)
+            .apply()
     }
 
     var contacts by mutableStateOf<List<Person>>(emptyList())
@@ -1128,7 +1157,7 @@ class TrinityState(private val context: Context, private val scope: CoroutineSco
     private fun reloadUiSettings() {
         screeningSettings = ScreeningPrefs.load(context)
         motionEnabled = uiPrefs.getBoolean("motion_enabled", true)
-        startTab = uiPrefs.getInt("start_tab", 0)
+        startTab = readStartTab()
         recentSearches = readRecentSearches()
     }
 

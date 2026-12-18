@@ -5,9 +5,14 @@ import android.content.Context
 /** What to do with a caller Trinity does not recognise. */
 enum class ScreeningAction { SILENCE, REJECT }
 
-/** The two call-screening settings, owned by `trinity.ui`. Default is screening off. */
+/**
+ * The call-screening settings, owned by `trinity.ui`. Default is screening off.
+ * [screenPrivate] acts only on a withheld number (empty, "Private", "Anonymous", …),
+ * which is separate from an unrecognised but visible number.
+ */
 data class ScreeningSettings(
     val screenUnknown: Boolean = false,
+    val screenPrivate: Boolean = false,
     val action: ScreeningAction = ScreeningAction.SILENCE,
 )
 
@@ -15,21 +20,28 @@ data class ScreeningSettings(
 object ScreeningPrefs {
     private const val FILE = "trinity.ui"
     private const val KEY_SCREEN_UNKNOWN = "screen_unknown"
+    private const val KEY_SCREEN_PRIVATE = "screen_private"
     private const val KEY_ACTION = "screen_action"
 
     fun load(context: Context): ScreeningSettings {
         val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val screenUnknown = prefs.getBoolean(KEY_SCREEN_UNKNOWN, false)
+        val screenPrivate = prefs.getBoolean(KEY_SCREEN_PRIVATE, false)
         val action = runCatching {
             ScreeningAction.valueOf(prefs.getString(KEY_ACTION, null).orEmpty())
         }.getOrDefault(ScreeningAction.SILENCE)
-        return ScreeningSettings(screenUnknown = screenUnknown, action = action)
+        return ScreeningSettings(
+            screenUnknown = screenUnknown,
+            screenPrivate = screenPrivate,
+            action = action,
+        )
     }
 
     fun save(context: Context, settings: ScreeningSettings) {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SCREEN_UNKNOWN, settings.screenUnknown)
+            .putBoolean(KEY_SCREEN_PRIVATE, settings.screenPrivate)
             .putString(KEY_ACTION, settings.action.name)
             .apply()
     }
@@ -53,6 +65,29 @@ object CallScreening {
     /** Reason recorded when an unknown caller is screened by the user's setting. */
     const val UNKNOWN_REASON = "UNKNOWN CALLER"
 
+    /** Reason recorded when a withheld/private number is screened. */
+    const val PRIVATE_REASON = "PRIVATE CALLER"
+
+    private val PRIVATE_LABELS = setOf(
+        "private", "private number", "anonymous", "anonymous caller",
+        "unknown", "unknown number", "restricted", "withheld",
+        "unavailable", "no caller id", "-1", "-2",
+    )
+
+    /** True for a withheld caller ID, as opposed to a real number we simply do not know. */
+    fun isPrivate(number: String): Boolean {
+        val raw = number.trim().lowercase()
+        return raw.isEmpty() || raw in PRIVATE_LABELS
+    }
+
+    private fun screened(settings: ScreeningSettings, reason: String): ScreeningDecision =
+        when (settings.action) {
+            ScreeningAction.SILENCE ->
+                ScreeningDecision(silence = true, reject = false, reason = reason)
+            ScreeningAction.REJECT ->
+                ScreeningDecision(silence = false, reject = true, reason = reason)
+        }
+
     private val ALLOW = ScreeningDecision(silence = false, reject = false, reason = null)
 
     fun decide(
@@ -74,17 +109,17 @@ object CallScreening {
             return ScreeningDecision(silence = false, reject = true, reason = hit.label)
         }
 
-        // 4. No saved name means "unknown"; act only when the user enabled screening.
-        if (name.isNullOrBlank() && settings.screenUnknown) {
-            return when (settings.action) {
-                ScreeningAction.SILENCE ->
-                    ScreeningDecision(silence = true, reject = false, reason = UNKNOWN_REASON)
-                ScreeningAction.REJECT ->
-                    ScreeningDecision(silence = false, reject = true, reason = UNKNOWN_REASON)
-            }
+        // 4. A withheld number is its own case: it has no number to match or save.
+        if (settings.screenPrivate && isPrivate(number)) {
+            return screened(settings, PRIVATE_REASON)
         }
 
-        // 5. A known caller with no matching rule rings normally.
+        // 5. No saved name means "unknown"; act only when the user enabled screening.
+        if (name.isNullOrBlank() && settings.screenUnknown) {
+            return screened(settings, UNKNOWN_REASON)
+        }
+
+        // 6. A known caller with no matching rule rings normally.
         return ALLOW
     }
 }
